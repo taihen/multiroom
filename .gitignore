@@ -1,0 +1,5 @@
+/dist/
+/multiroom
+*.deb
+*.pcap
+coverage.out
