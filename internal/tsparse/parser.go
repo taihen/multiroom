@@ -96,7 +96,42 @@ func (p *Parser) parsePacket(now time.Time, pkt []byte) {
 	p.checkTables(now, pid, pkt)
 }
 
-// --- TEMPORARY STUBS: replaced (not appended) in Tasks 5, 6, 7 ---
-func (p *Parser) checkContinuity(pid uint16, cc uint8, hasPayload bool, afc uint8, pkt []byte) {}
-func (p *Parser) checkTables(now time.Time, pid uint16, pkt []byte)                            {}
-func (p *Parser) feedRTP(now time.Time, hdr RTPHeader)                                         {}
+// checkContinuity implements TR 101 290 continuity_count_error.
+// Per spec: CC increments by 1 (mod 16) only for packets carrying payload.
+// One identical duplicate is legal; the discontinuity_indicator in the
+// adaptation field suppresses the error.
+func (p *Parser) checkContinuity(pid uint16, cc uint8, hasPayload bool, afc uint8, pkt []byte) {
+	discontinuity := false
+	if afc == 0x02 || afc == 0x03 { // adaptation field present
+		if len(pkt) > 5 && pkt[4] > 0 {
+			discontinuity = pkt[5]&0x80 != 0 // discontinuity_indicator
+		}
+	}
+
+	last, seen := p.lastCC[pid]
+	if !seen || discontinuity {
+		p.lastCC[pid] = cc
+		return
+	}
+
+	var expected uint8
+	if hasPayload {
+		expected = (last + 1) & 0x0f
+	} else {
+		expected = last // no payload => CC unchanged
+	}
+
+	switch cc {
+	case expected:
+		// good
+	case last:
+		// a single duplicate is legal; treat as good without advancing
+	default:
+		p.stats.ContinuityErrors.Add(1)
+	}
+	p.lastCC[pid] = cc
+}
+
+// --- TEMPORARY STUBS: replaced (not appended) in Tasks 6, 7 ---
+func (p *Parser) checkTables(now time.Time, pid uint16, pkt []byte) {}
+func (p *Parser) feedRTP(now time.Time, hdr RTPHeader)              {}
