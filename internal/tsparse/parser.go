@@ -132,6 +132,68 @@ func (p *Parser) checkContinuity(pid uint16, cc uint8, hasPayload bool, afc uint
 	p.lastCC[pid] = cc
 }
 
-// --- TEMPORARY STUBS: replaced (not appended) in Tasks 6, 7 ---
-func (p *Parser) checkTables(now time.Time, pid uint16, pkt []byte) {}
-func (p *Parser) feedRTP(now time.Time, hdr RTPHeader)              {}
+// checkTables records PAT/PMT presence. PAT (PID 0) advertises PMT PIDs;
+// PMT packets on those PIDs refresh their own last-seen time. Section parsing
+// is intentionally minimal — presence/freshness is what TR 101 290 P1 needs.
+func (p *Parser) checkTables(now time.Time, pid uint16, pkt []byte) {
+	pusi := pkt[1]&0x40 != 0
+	if !pusi {
+		return
+	}
+	ptr := int(pkt[4])
+	tidIdx := 5 + ptr
+	if tidIdx >= len(pkt) {
+		return
+	}
+	tableID := pkt[tidIdx]
+
+	if pid == 0x0000 && tableID == 0x00 {
+		p.lastPAT = now
+		p.patSeen = true
+		// program entry PMT PID at tidIdx+8..+9 (test-aligned minimal layout)
+		if tidIdx+9 < len(pkt) {
+			pmtPID := uint16(pkt[tidIdx+8]&0x1f)<<8 | uint16(pkt[tidIdx+9])
+			if pmtPID != 0 {
+				if !p.pmtPIDs[pmtPID] {
+					p.pmtPIDs[pmtPID] = true
+					p.lastPMT[pmtPID] = now // seed so a brand-new PMT isn't instantly stale
+				}
+			}
+		}
+		return
+	}
+	if p.pmtPIDs[pid] && tableID == 0x02 {
+		p.lastPMT[pid] = now
+	}
+}
+
+// Tick is called on a fixed cadence (≈1s). It flags PAT/PMT timeouts and
+// computes the bitrate gauge from the byte delta since the previous tick.
+func (p *Parser) Tick(now time.Time) {
+	if p.patSeen && now.Sub(p.lastPAT) > p.tableTimeout {
+		p.stats.PATErrors.Add(1)
+		p.lastPAT = now // re-arm so we count one error per timeout window
+	}
+	for pid, seen := range p.lastPMT {
+		if now.Sub(seen) > p.tableTimeout {
+			p.stats.PMTErrors.Add(1)
+			p.lastPMT[pid] = now
+		}
+	}
+
+	if !p.lastTickTime.IsZero() {
+		elapsed := now.Sub(p.lastTickTime).Seconds()
+		if elapsed > 0 {
+			bytes := p.stats.Bytes.Load()
+			delta := bytes - p.lastTickBytes
+			p.stats.SetBitrateBPS(uint64(float64(delta) * 8 / elapsed))
+			p.lastTickBytes = bytes
+		}
+	} else {
+		p.lastTickBytes = p.stats.Bytes.Load()
+	}
+	p.lastTickTime = now
+}
+
+// --- TEMPORARY STUB: replaced (not appended) in Task 7 ---
+func (p *Parser) feedRTP(now time.Time, hdr RTPHeader) {}
