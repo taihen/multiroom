@@ -13,10 +13,10 @@ jobs:
         run: go test -race -coverprofile=coverage.out ./...
       - name: Cross-compile arm64
         run: GOOS=linux GOARCH=arm64 go build ./...
-      # install-mode goinstall builds golangci-lint from source with the Go
-      # toolchain set up above, so its build language version matches the
-      # go.mod target (prebuilt binaries lag behind and fail the version check).
-      - uses: golangci/golangci-lint-action@v6
+      # v8 action targets golangci-lint v2 (v6 installs v1, which rejects the v2
+      # config). goinstall builds it from source with the Go toolchain above so
+      # its build language version matches the go.mod target.
+      - uses: golangci/golangci-lint-action@v8
         with:
           version: latest
           install-mode: goinstall
