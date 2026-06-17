@@ -23,6 +23,7 @@ type StaticSource []StreamSource
 // Source yields the current set of streams at scrape time (supports reload).
 type Source interface{ Streams() []StreamSource }
 
+// Streams returns the fixed slice of streams.
 func (s StaticSource) Streams() []StreamSource { return s }
 
 // Collector implements prometheus.Collector.

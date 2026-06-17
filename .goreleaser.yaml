@@ -1,0 +1,33 @@
+version: 2
+builds:
+  - id: multiroom
+    main: ./cmd/multiroom
+    binary: multiroom
+    env: [CGO_ENABLED=0]
+    goos: [linux]
+    goarch: [arm64]
+    ldflags:
+      - -s -w -X main.version={{.Version}}
+nfpms:
+  - id: deb
+    package_name: multiroom
+    formats: [deb]
+    maintainer: taihen <noreply@users.noreply.github.com>
+    description: IPTV multicast Prometheus exporter
+    license: MIT
+    bindir: /usr/bin
+    contents:
+      - src: deploy/multiroom.service
+        dst: /lib/systemd/system/multiroom.service
+      - src: deploy/99-multiroom.conf
+        dst: /etc/sysctl.d/99-multiroom.conf
+      - src: deploy/config.example.yaml
+        dst: /etc/multiroom/config.example.yaml
+        type: config
+    scripts:
+      postinstall: deploy/postinstall.sh
+archives:
+  - id: tar
+    formats: [tar.gz]
+checksum:
+  name_template: checksums.txt

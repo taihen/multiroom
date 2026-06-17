@@ -209,7 +209,7 @@ func startConfigWatch(ctx context.Context, path string, log *slog.Logger, onChan
 		return
 	}
 	go func() {
-		defer w.Close()
+		defer func() { _ = w.Close() }()
 		var debounce <-chan time.Time
 		for {
 			select {

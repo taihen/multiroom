@@ -79,7 +79,7 @@ func (r *Reader) runOnce(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	pc := ipv4.NewPacketConn(conn)
 	group := &net.UDPAddr{IP: net.ParseIP(r.cfg.Group)}

@@ -25,11 +25,20 @@ type Stats struct {
 	rtpJitterNanos     atomic.Uint64 // jitter expressed in nanoseconds
 }
 
-func (s *Stats) SetScrambled(v bool)           { s.scrambled.Store(v) }
-func (s *Stats) SetTransport(t Transport)      { s.transport.Store(int32(t)) }
+// SetScrambled records whether scrambled packets were seen.
+func (s *Stats) SetScrambled(v bool) { s.scrambled.Store(v) }
+
+// SetTransport records the detected transport.
+func (s *Stats) SetTransport(t Transport) { s.transport.Store(int32(t)) }
+
+// SetLastPacketUnixNano records the arrival time of the last datagram.
 func (s *Stats) SetLastPacketUnixNano(n int64) { s.lastPacketUnixNano.Store(n) }
-func (s *Stats) SetBitrateBPS(v uint64)        { s.bitrateBPS.Store(v) }
-func (s *Stats) SetRTPJitterNanos(v uint64)    { s.rtpJitterNanos.Store(v) }
+
+// SetBitrateBPS records the most recent bitrate sample.
+func (s *Stats) SetBitrateBPS(v uint64) { s.bitrateBPS.Store(v) }
+
+// SetRTPJitterNanos records the most recent RFC 3550 jitter sample (ns).
+func (s *Stats) SetRTPJitterNanos(v uint64) { s.rtpJitterNanos.Store(v) }
 
 // Snapshot is a consistent-enough point-in-time copy for one scrape.
 type Snapshot struct {

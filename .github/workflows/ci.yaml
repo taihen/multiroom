@@ -1,0 +1,17 @@
+name: ci
+on:
+  push: { branches: [main] }
+  pull_request:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - name: Test
+        run: go test -race -coverprofile=coverage.out ./...
+      - name: Cross-compile arm64
+        run: GOOS=linux GOARCH=arm64 go build ./...
+      - uses: golangci/golangci-lint-action@v6
+        with: { version: latest }

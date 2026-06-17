@@ -17,6 +17,7 @@ const (
 // Transport identifies how TS packets are wrapped on the wire.
 type Transport int
 
+// Transport enumeration values.
 const (
 	TransportUnknown Transport = iota
 	TransportUDP
