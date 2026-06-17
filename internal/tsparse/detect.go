@@ -50,6 +50,11 @@ func Detect(dg []byte) (Transport, int, RTPHeader, bool) {
 	if len(dg) >= rtpHeaderSize+TSPacketSize {
 		version := dg[0] >> 6
 		pt := dg[1] & 0x7f
+		// The fixed 12-byte offset assumes no CSRC list or header extension,
+		// which is the norm for MPEG-TS over RTP. The dg[rtpHeaderSize]==SyncByte
+		// check makes that assumption self-guarding: a packet with CSRC/extension
+		// would not have the sync byte at offset 12 and is classified Unknown
+		// rather than misaligned.
 		if version == 2 && pt == rtpPayloadTypeMP2T && dg[rtpHeaderSize] == SyncByte {
 			hdr := RTPHeader{
 				Sequence:  uint16(dg[2])<<8 | uint16(dg[3]),

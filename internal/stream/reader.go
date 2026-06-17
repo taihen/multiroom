@@ -93,7 +93,12 @@ func (r *Reader) runOnce(ctx context.Context) error {
 	}
 
 	parser := tsparse.NewParser(r.stats, r.table)
-	go r.tickLoop(ctx, parser)
+	// Scope the tick loop to this socket lifetime: cancelling on return stops it
+	// before any retry starts a fresh one, so a flapping stream cannot accumulate
+	// orphaned tick loops all writing the shared Stats.
+	tickCtx, cancelTick := context.WithCancel(ctx)
+	defer cancelTick()
+	go r.tickLoop(tickCtx, parser)
 
 	ms := make([]ipv4.Message, batchSize)
 	for i := range ms {
