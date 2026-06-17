@@ -1,0 +1,16 @@
+# multiroom example configuration
+listen: ":9886"
+interface: eth0          # NIC plugged into the customer multicast port
+stale_timeout: 5s        # no datagram within this window => stream_up=0
+table_timeout: 2s        # PAT/PMT not refreshed within this => pat/pmt error
+
+streams:
+  - name: bbc_one_hd
+    group: 239.100.0.1
+    port: 5000
+    source_ip: 10.20.30.40   # SSM source; omit for any-source (ASM) join
+    channel_label: "BBC One HD"
+  - name: itv_hd
+    group: 239.100.0.2
+    port: 5000
+    channel_label: "ITV HD"

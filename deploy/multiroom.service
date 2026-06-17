@@ -1,0 +1,24 @@
+[Unit]
+Description=multiroom IPTV multicast Prometheus exporter
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/multiroom -config /etc/multiroom/config.yaml
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=2
+User=multiroom
+Group=multiroom
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+ReadOnlyPaths=/etc/multiroom
+MemoryMax=128M
+
+[Install]
+WantedBy=multi-user.target
