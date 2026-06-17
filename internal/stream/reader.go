@@ -1,0 +1,131 @@
+//go:build linux
+
+// Package stream joins multicast groups and feeds datagrams to a tsparse.Parser.
+package stream
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net"
+	"syscall"
+	"time"
+
+	"golang.org/x/net/ipv4"
+	"golang.org/x/sys/unix"
+
+	"github.com/taihen/multiroom/internal/config"
+	"github.com/taihen/multiroom/internal/tsparse"
+)
+
+const (
+	rcvBufBytes = 8 << 20 // 8 MiB SO_RCVBUF request (capped by net.core.rmem_max)
+	batchSize   = 64      // datagrams per recvmmsg
+	readMTU     = 2048
+)
+
+// Reader owns one stream's socket and parser.
+type Reader struct {
+	cfg   config.Stream
+	stats *tsparse.Stats
+	iface string
+	log   *slog.Logger
+	table time.Duration
+}
+
+// NewReader constructs a reader; Stats is exposed for the collector.
+func NewReader(cfg config.Stream, iface string, table time.Duration, log *slog.Logger) *Reader {
+	return &Reader{cfg: cfg, stats: &tsparse.Stats{}, iface: iface, log: log, table: table}
+}
+
+// Stats returns the live stats pointer.
+func (r *Reader) Stats() *tsparse.Stats { return r.stats }
+
+// Run joins the group and reads until ctx is cancelled. It self-heals: on any
+// socket error it records a join error and retries with backoff.
+func (r *Reader) Run(ctx context.Context) {
+	backoff := time.Second
+	for ctx.Err() == nil {
+		if err := r.runOnce(ctx); err != nil {
+			r.stats.JoinErrors.Add(1)
+			r.log.Error("stream reader error", "name", r.cfg.Name, "err", err)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(backoff):
+			}
+			if backoff < 30*time.Second {
+				backoff *= 2
+			}
+			continue
+		}
+		backoff = time.Second
+	}
+}
+
+func (r *Reader) runOnce(ctx context.Context) error {
+	ifi, err := net.InterfaceByName(r.iface)
+	if err != nil {
+		return fmt.Errorf("interface %q: %w", r.iface, err)
+	}
+	lc := net.ListenConfig{Control: func(_, _ string, c syscall.RawConn) error {
+		return c.Control(func(fd uintptr) {
+			_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_REUSEADDR, 1)
+			_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_RCVBUF, rcvBufBytes)
+			_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_RXQ_OVFL, 1)
+		})
+	}}
+	conn, err := lc.ListenPacket(ctx, "udp4", fmt.Sprintf("0.0.0.0:%d", r.cfg.Port))
+	if err != nil {
+		return fmt.Errorf("listen: %w", err)
+	}
+	defer conn.Close()
+
+	pc := ipv4.NewPacketConn(conn)
+	group := &net.UDPAddr{IP: net.ParseIP(r.cfg.Group)}
+	if r.cfg.SourceIP != "" {
+		src := &net.UDPAddr{IP: net.ParseIP(r.cfg.SourceIP)}
+		if err := pc.JoinSourceSpecificGroup(ifi, group, src); err != nil {
+			return fmt.Errorf("SSM join (%s,%s): %w", r.cfg.SourceIP, r.cfg.Group, err)
+		}
+	} else if err := pc.JoinGroup(ifi, group); err != nil {
+		return fmt.Errorf("ASM join %s: %w", r.cfg.Group, err)
+	}
+
+	parser := tsparse.NewParser(r.stats, r.table)
+	go r.tickLoop(ctx, parser)
+
+	ms := make([]ipv4.Message, batchSize)
+	for i := range ms {
+		ms[i].Buffers = [][]byte{make([]byte, readMTU)}
+	}
+	// TODO: parse OOB SO_RXQ_OVFL counter into stats.KernelRxDrops
+	for ctx.Err() == nil {
+		_ = pc.SetReadDeadline(time.Now().Add(time.Second))
+		n, err := pc.ReadBatch(ms, 0)
+		if err != nil {
+			if ne, ok := err.(net.Error); ok && ne.Timeout() {
+				continue
+			}
+			return err
+		}
+		now := time.Now()
+		for i := 0; i < n; i++ {
+			parser.Feed(now, ms[i].Buffers[0][:ms[i].N])
+		}
+	}
+	return nil
+}
+
+func (r *Reader) tickLoop(ctx context.Context, p *tsparse.Parser) {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-t.C:
+			p.Tick(now)
+		}
+	}
+}
