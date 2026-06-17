@@ -8,10 +8,12 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/fsnotify/fsnotify"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/collectors"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -169,6 +171,60 @@ func (s *supervisor) stopAll() {
 	}
 }
 
-// startConfigWatch is replaced in Task 11 (fsnotify + SIGHUP). Stub for now.
 func startConfigWatch(ctx context.Context, path string, log *slog.Logger, onChange func(*config.Config)) {
+	reload := func(reason string) {
+		cfg, err := config.Load(path)
+		if err != nil {
+			log.Error("config reload failed; keeping previous config", "reason", reason, "err", err)
+			return
+		}
+		onChange(cfg)
+		log.Info("config reloaded", "reason", reason, "streams", len(cfg.Streams))
+	}
+
+	// SIGHUP
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-hup:
+				reload("SIGHUP")
+			}
+		}
+	}()
+
+	// fsnotify on the file's directory (editors replace inodes on save)
+	w, err := fsnotify.NewWatcher()
+	if err != nil {
+		log.Error("fsnotify init failed; SIGHUP reload still available", "err", err)
+		return
+	}
+	dir := filepath.Dir(path)
+	if err := w.Add(dir); err != nil {
+		log.Error("fsnotify watch failed", "dir", dir, "err", err)
+		_ = w.Close()
+		return
+	}
+	go func() {
+		defer w.Close()
+		var debounce <-chan time.Time
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case ev := <-w.Events:
+				if filepath.Clean(ev.Name) == filepath.Clean(path) {
+					debounce = time.After(200 * time.Millisecond) // coalesce rapid writes
+				}
+			case <-debounce:
+				reload("file change")
+				debounce = nil
+			case err := <-w.Errors:
+				log.Error("fsnotify error", "err", err)
+			}
+		}
+	}()
 }
