@@ -11,8 +11,9 @@ type Parser struct {
 	stats        *Stats
 	tableTimeout time.Duration
 
-	lastCC map[uint16]uint8 // pid -> last continuity_counter seen with payload
-	ccInit map[uint16]bool
+	lastCC  map[uint16]uint8 // pid -> last continuity_counter seen with payload
+	ccInit  map[uint16]bool
+	dupSeen map[uint16]bool // pid -> a duplicate CC has already been observed (TR 101 290: one is legal)
 
 	rtpInit bool
 	lastSeq uint16
@@ -38,6 +39,7 @@ func NewParser(st *Stats, tableTimeout time.Duration) *Parser {
 		tableTimeout: tableTimeout,
 		lastCC:       make(map[uint16]uint8),
 		ccInit:       make(map[uint16]bool),
+		dupSeen:      make(map[uint16]bool),
 		pmtPIDs:      make(map[uint16]bool),
 		lastPMT:      make(map[uint16]time.Time),
 	}
@@ -92,6 +94,12 @@ func (p *Parser) parsePacket(now time.Time, pkt []byte) {
 	if pid == nullPID {
 		return
 	}
+	// afc == 0x00 is a reserved/illegal adaptation_field_control value. Such a
+	// packet is malformed; skip continuity/table checks so it does not corrupt
+	// per-PID continuity state.
+	if afc == 0x00 {
+		return
+	}
 	p.checkContinuity(pid, cc, hasPayload, afc, pkt)
 	p.checkTables(now, pid, pkt)
 }
@@ -110,6 +118,7 @@ func (p *Parser) checkContinuity(pid uint16, cc uint8, hasPayload bool, afc uint
 
 	last, seen := p.lastCC[pid]
 	if !seen || discontinuity {
+		p.dupSeen[pid] = false
 		p.lastCC[pid] = cc
 		return
 	}
@@ -123,18 +132,33 @@ func (p *Parser) checkContinuity(pid uint16, cc uint8, hasPayload bool, afc uint
 
 	switch cc {
 	case expected:
-		// good
+		// good advance; clears any pending duplicate state
+		p.dupSeen[pid] = false
+		p.lastCC[pid] = cc
 	case last:
-		// a single duplicate is legal; treat as good without advancing
+		// TR 101 290 §5.2.1: exactly one duplicate is legal. A second
+		// consecutive identical CC is a continuity_count_error. Do not
+		// advance lastCC so a further duplicate is still measured against last.
+		if p.dupSeen[pid] {
+			p.stats.ContinuityErrors.Add(1)
+		} else {
+			p.dupSeen[pid] = true
+		}
 	default:
+		// real discontinuity
 		p.stats.ContinuityErrors.Add(1)
+		p.dupSeen[pid] = false
+		p.lastCC[pid] = cc
 	}
-	p.lastCC[pid] = cc
 }
 
 // checkTables records PAT/PMT presence. PAT (PID 0) advertises PMT PIDs;
 // PMT packets on those PIDs refresh their own last-seen time. Section parsing
 // is intentionally minimal — presence/freshness is what TR 101 290 P1 needs.
+//
+// PMT detection depends on a well-formed PAT advertising the PMT PID; PMT
+// sections on PIDs not listed in the PAT are not tracked. PAT/PMT timeout
+// latency is bounded by tableTimeout, not the table repetition interval.
 func (p *Parser) checkTables(now time.Time, pid uint16, pkt []byte) {
 	pusi := pkt[1]&0x40 != 0
 	if !pusi {
@@ -197,6 +221,14 @@ func (p *Parser) Tick(now time.Time) {
 
 const rtpClockHz = 90000 // MPEG-2 TS over RTP uses a 90 kHz clock
 
+// RFC 3550 Appendix A.1 sequence-validity constants. A jump larger than these
+// is treated as a genuine sequence reset (e.g. encoder restart) and re-baselined
+// rather than counted as loss or reorder.
+const (
+	rtpMaxDropout  = 3000 // forward jump larger than this is a reset, not loss
+	rtpMaxMisorder = 100  // backward jump larger than this is a reset, not reorder
+)
+
 // feedRTP accounts for loss, reorder, and RFC 3550 interarrival jitter using
 // the 16-bit sequence number and 90 kHz timestamp.
 func (p *Parser) feedRTP(now time.Time, hdr RTPHeader) {
@@ -208,13 +240,23 @@ func (p *Parser) feedRTP(now time.Time, hdr RTPHeader) {
 		switch {
 		case diff == 1:
 			// in order
-		case diff > 1:
-			p.stats.RTPLost.Add(uint64(diff - 1))
-		default: // diff <= 0
-			p.stats.RTPReorder.Add(1)
-		}
-		if diff > 0 {
 			p.lastSeq = hdr.Sequence
+		case diff > 1 && diff <= rtpMaxDropout:
+			// gap within the dropout window: real loss
+			p.stats.RTPLost.Add(uint64(diff - 1))
+			p.lastSeq = hdr.Sequence
+		case diff <= 0 && diff >= -rtpMaxMisorder:
+			// late or duplicate packet: reorder, do not advance baseline
+			p.stats.RTPReorder.Add(1)
+		default:
+			// diff > rtpMaxDropout or diff < -rtpMaxMisorder: sequence reset
+			// (encoder restart). Re-baseline without counting loss/reorder and
+			// reset jitter state so the timestamp discontinuity does not spike
+			// the EWMA. Must run before the jitter block below; setting
+			// jitterInit=false makes that block skip its calc and re-seed.
+			p.lastSeq = hdr.Sequence
+			p.jitterInit = false
+			p.jitter = 0
 		}
 	}
 

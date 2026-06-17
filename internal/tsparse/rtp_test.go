@@ -32,6 +32,35 @@ func TestRTPReorder(t *testing.T) {
 	}
 }
 
+func TestRTPSequenceResetNoFalseLoss(t *testing.T) {
+	st := &Stats{}
+	p := NewParser(st, 2*time.Second)
+	now := time.Unix(1_700_000_000, 0)
+	// healthy at high seq, then encoder restarts to a low seq (big backward jump)
+	p.Feed(now, rtpDatagram(40000, 0, tsPacket(256, true, 0)))
+	p.Feed(now, rtpDatagram(40001, 3600, tsPacket(256, true, 1)))
+	p.Feed(now, rtpDatagram(5, 0, tsPacket(256, true, 2)))    // reset (diff ~ -39996, beyond misorder)
+	p.Feed(now, rtpDatagram(6, 3600, tsPacket(256, true, 3))) // continues cleanly from new baseline
+	snap := st.Snapshot()
+	if snap.RTPLost != 0 {
+		t.Errorf("RTPLost = %d, want 0 after sequence reset", snap.RTPLost)
+	}
+	if snap.RTPReorder != 0 {
+		t.Errorf("RTPReorder = %d, want 0 after sequence reset", snap.RTPReorder)
+	}
+}
+
+func TestRTPLargeForwardJumpIsReset(t *testing.T) {
+	st := &Stats{}
+	p := NewParser(st, 2*time.Second)
+	now := time.Unix(1_700_000_000, 0)
+	p.Feed(now, rtpDatagram(100, 0, tsPacket(256, true, 0)))
+	p.Feed(now, rtpDatagram(50000, 0, tsPacket(256, true, 1))) // +49900, beyond dropout => reset, not 49899 lost
+	if got := st.Snapshot().RTPLost; got != 0 {
+		t.Errorf("RTPLost = %d, want 0 (huge forward jump treated as reset)", got)
+	}
+}
+
 func TestRTPJitterPositive(t *testing.T) {
 	st := &Stats{}
 	p := NewParser(st, 2*time.Second)

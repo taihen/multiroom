@@ -74,3 +74,16 @@ func TestContinuityDuplicateAllowed(t *testing.T) {
 		t.Errorf("ContinuityErrors = %d, want 0 (single duplicate legal)", got)
 	}
 }
+
+func TestContinuitySecondDuplicateIsError(t *testing.T) {
+	st := &Stats{}
+	p := NewParser(st, 2*time.Second)
+	feedPackets(p,
+		tsPacket(256, true, 4),
+		tsPacket(256, true, 4), // 1st duplicate: legal
+		tsPacket(256, true, 4), // 2nd duplicate: ERROR
+	)
+	if got := st.Snapshot().ContinuityErrors; got != 1 {
+		t.Errorf("ContinuityErrors = %d, want 1 (second consecutive duplicate)", got)
+	}
+}
