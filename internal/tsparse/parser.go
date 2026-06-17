@@ -195,5 +195,41 @@ func (p *Parser) Tick(now time.Time) {
 	p.lastTickTime = now
 }
 
-// --- TEMPORARY STUB: replaced (not appended) in Task 7 ---
-func (p *Parser) feedRTP(now time.Time, hdr RTPHeader) {}
+const rtpClockHz = 90000 // MPEG-2 TS over RTP uses a 90 kHz clock
+
+// feedRTP accounts for loss, reorder, and RFC 3550 interarrival jitter using
+// the 16-bit sequence number and 90 kHz timestamp.
+func (p *Parser) feedRTP(now time.Time, hdr RTPHeader) {
+	if !p.rtpInit {
+		p.rtpInit = true
+		p.lastSeq = hdr.Sequence
+	} else {
+		diff := int16(hdr.Sequence - p.lastSeq) // wrap-safe signed delta
+		switch {
+		case diff == 1:
+			// in order
+		case diff > 1:
+			p.stats.RTPLost.Add(uint64(diff - 1))
+		default: // diff <= 0
+			p.stats.RTPReorder.Add(1)
+		}
+		if diff > 0 {
+			p.lastSeq = hdr.Sequence
+		}
+	}
+
+	// RFC 3550 §6.4.1 interarrival jitter, kept in seconds.
+	if p.jitterInit {
+		arrivalSec := now.Sub(p.prevArr).Seconds()
+		tsDeltaSec := float64(int32(hdr.Timestamp-p.prevTS)) / rtpClockHz
+		d := arrivalSec - tsDeltaSec
+		if d < 0 {
+			d = -d
+		}
+		p.jitter += (d - p.jitter) / 16
+		p.stats.SetRTPJitterNanos(uint64(p.jitter * float64(time.Second)))
+	}
+	p.jitterInit = true
+	p.prevArr = now
+	p.prevTS = hdr.Timestamp
+}
