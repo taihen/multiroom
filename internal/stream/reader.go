@@ -5,6 +5,7 @@ package stream
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
 	"log/slog"
 	"net"
@@ -22,6 +23,7 @@ const (
 	rcvBufBytes = 8 << 20 // 8 MiB SO_RCVBUF request (capped by net.core.rmem_max)
 	batchSize   = 64      // datagrams per recvmmsg
 	readMTU     = 2048
+	oobBytes    = 64 // room for one SO_RXQ_OVFL control message (uint32 + cmsghdr)
 )
 
 // Reader owns one stream's socket and parser.
@@ -97,7 +99,15 @@ func (r *Reader) runOnce(ctx context.Context) error {
 	ms := make([]ipv4.Message, batchSize)
 	for i := range ms {
 		ms[i].Buffers = [][]byte{make([]byte, readMTU)}
+		ms[i].OOB = make([]byte, oobBytes) // receive SO_RXQ_OVFL ancillary data
 	}
+
+	// Per-socket overflow accounting. SO_RXQ_OVFL reports a cumulative drop
+	// count since the socket was opened; it resets to 0 when runOnce reopens
+	// the socket on error. We track deltas against the last seen value so the
+	// exported counter stays monotonic across reconnects.
+	var lastDrops uint32
+	var haveLast bool
 
 	// Tick runs inline on this goroutine, never concurrently with Feed, so
 	// Parser's non-atomic state needs no locking. The 1s read deadline below
@@ -112,7 +122,6 @@ func (r *Reader) runOnce(ctx context.Context) error {
 		}
 	}
 
-	// TODO: parse OOB SO_RXQ_OVFL counter into stats.KernelRxDrops
 	for ctx.Err() == nil {
 		_ = pc.SetReadDeadline(time.Now().Add(time.Second))
 		n, err := pc.ReadBatch(ms, 0)
@@ -126,8 +135,33 @@ func (r *Reader) runOnce(ctx context.Context) error {
 		now := time.Now()
 		for i := range n {
 			parser.Feed(now, ms[i].Buffers[0][:ms[i].N])
+			if ms[i].NN > 0 {
+				if d, ok := parseRxqOvfl(ms[i].OOB[:ms[i].NN]); ok {
+					if haveLast && d >= lastDrops {
+						r.stats.KernelRxDrops.Add(uint64(d - lastDrops))
+					}
+					lastDrops, haveLast = d, true
+				}
+			}
 		}
 		tick(now)
 	}
 	return nil
+}
+
+// parseRxqOvfl extracts the cumulative SO_RXQ_OVFL drop count from a control-
+// message blob. The kernel attaches it to the next datagram received after a
+// receive-buffer overflow. Returns the count and whether it was present.
+func parseRxqOvfl(oob []byte) (uint32, bool) {
+	cmsgs, err := unix.ParseSocketControlMessage(oob)
+	if err != nil {
+		return 0, false
+	}
+	for _, c := range cmsgs {
+		if c.Header.Level == unix.SOL_SOCKET && c.Header.Type == unix.SO_RXQ_OVFL &&
+			len(c.Data) >= 4 {
+			return binary.NativeEndian.Uint32(c.Data), true
+		}
+	}
+	return 0, false
 }
