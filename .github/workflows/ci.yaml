@@ -11,6 +11,10 @@ jobs:
         with: { go-version-file: go.mod }
       - name: Test
         run: go test -race -coverprofile=coverage.out ./...
+      # End-to-end capture path (real multicast socket on lo). Tagged out of the
+      # default build above; this is the only coverage of dial/JoinGroup/recvmmsg.
+      - name: Integration (loopback multicast)
+        run: go test -race -tags=integration -run TestLoopback ./internal/stream/...
       - name: Cross-compile arm64
         run: GOOS=linux GOARCH=arm64 go build ./...
       # v8 action targets golangci-lint v2 (v6 installs v1, which rejects the v2
