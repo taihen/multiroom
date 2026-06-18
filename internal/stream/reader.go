@@ -5,6 +5,7 @@ package stream
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
 	"log/slog"
 	"net"
@@ -68,11 +69,14 @@ func (r *Reader) runOnce(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("interface %q: %w", r.iface, err)
 	}
+	var ovflErr error
 	lc := net.ListenConfig{Control: func(_, _ string, c syscall.RawConn) error {
 		return c.Control(func(fd uintptr) {
 			_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_REUSEADDR, 1)
 			_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_RCVBUF, rcvBufBytes)
-			_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_RXQ_OVFL, 1)
+			// SO_RXQ_OVFL backs kernel_rx_drops_total; a failure here would
+			// silently leave that metric stuck at zero, so surface it.
+			ovflErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_RXQ_OVFL, 1)
 		})
 	}}
 	conn, err := lc.ListenPacket(ctx, "udp4", fmt.Sprintf("0.0.0.0:%d", r.cfg.Port))
@@ -80,6 +84,10 @@ func (r *Reader) runOnce(ctx context.Context) error {
 		return fmt.Errorf("listen: %w", err)
 	}
 	defer func() { _ = conn.Close() }()
+	if ovflErr != nil {
+		r.log.Error("SO_RXQ_OVFL enable failed; kernel_rx_drops_total will stay 0",
+			"name", r.cfg.Name, "err", ovflErr)
+	}
 
 	pc := ipv4.NewPacketConn(conn)
 	group := &net.UDPAddr{IP: net.ParseIP(r.cfg.Group)}
@@ -97,6 +105,7 @@ func (r *Reader) runOnce(ctx context.Context) error {
 	ms := make([]ipv4.Message, batchSize)
 	for i := range ms {
 		ms[i].Buffers = [][]byte{make([]byte, readMTU)}
+		ms[i].OOB = make([]byte, unix.CmsgSpace(4)) // SO_RXQ_OVFL carries one uint32
 	}
 
 	// Tick runs inline on this goroutine, never concurrently with Feed, so
@@ -112,7 +121,12 @@ func (r *Reader) runOnce(ctx context.Context) error {
 		}
 	}
 
-	// TODO: parse OOB SO_RXQ_OVFL counter into stats.KernelRxDrops
+	// lastOvfl tracks the kernel's cumulative SO_RXQ_OVFL counter for THIS
+	// socket. It is scoped to runOnce because the counter resets when the
+	// socket is recreated on reconnect; only positive deltas feed the
+	// monotonic stats counter.
+	var lastOvfl uint32
+	haveOvfl := false
 	for ctx.Err() == nil {
 		_ = pc.SetReadDeadline(time.Now().Add(time.Second))
 		n, err := pc.ReadBatch(ms, 0)
@@ -125,9 +139,38 @@ func (r *Reader) runOnce(ctx context.Context) error {
 		}
 		now := time.Now()
 		for i := range n {
+			if ms[i].NN > 0 {
+				if ovfl, ok := parseRxOvfl(ms[i].OOB[:ms[i].NN]); ok {
+					switch {
+					case !haveOvfl:
+						haveOvfl = true // first sample: baseline, do not count
+					case ovfl >= lastOvfl:
+						r.stats.AddKernelRxDrops(uint64(ovfl - lastOvfl))
+					default:
+						r.stats.AddKernelRxDrops(uint64(ovfl)) // wrapped: count from 0
+					}
+					lastOvfl = ovfl
+				}
+			}
 			parser.Feed(now, ms[i].Buffers[0][:ms[i].N])
 		}
 		tick(now)
 	}
 	return nil
+}
+
+// parseRxOvfl extracts the cumulative SO_RXQ_OVFL counter from a batch of
+// socket control messages. Networking-free so it is unit-testable with
+// synthetic bytes.
+func parseRxOvfl(oob []byte) (uint32, bool) {
+	cmsgs, err := unix.ParseSocketControlMessage(oob)
+	if err != nil {
+		return 0, false
+	}
+	for _, c := range cmsgs {
+		if c.Header.Level == unix.SOL_SOCKET && c.Header.Type == unix.SO_RXQ_OVFL && len(c.Data) >= 4 {
+			return binary.NativeEndian.Uint32(c.Data), true
+		}
+	}
+	return 0, false
 }

@@ -25,6 +25,9 @@ type Stats struct {
 	rtpJitterNanos     atomic.Uint64 // jitter expressed in nanoseconds
 }
 
+// AddKernelRxDrops adds n kernel receive-buffer drops (SO_RXQ_OVFL deltas).
+func (s *Stats) AddKernelRxDrops(n uint64) { s.KernelRxDrops.Add(n) }
+
 // SetScrambled records whether scrambled packets were seen.
 func (s *Stats) SetScrambled(v bool) { s.scrambled.Store(v) }
 
