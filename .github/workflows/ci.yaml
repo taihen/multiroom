@@ -18,10 +18,15 @@ jobs:
       - name: Cross-compile arm64
         run: GOOS=linux GOARCH=arm64 go build ./...
       # Validate the shipped Prometheus mixin against the exporter's metric
-      # semantics so the rules cannot silently drift from the code.
+      # semantics so the rules cannot silently drift from the code. promtool is
+      # fetched as a pinned release binary: `go install` fails because the
+      # prometheus module's go.mod carries replace directives.
       - name: Mixin rules (promtool)
+        env:
+          PROM_VERSION: "3.5.0"
         run: |
-          go install github.com/prometheus/prometheus/cmd/promtool@latest
+          curl -sSfL "https://github.com/prometheus/prometheus/releases/download/v${PROM_VERSION}/prometheus-${PROM_VERSION}.linux-amd64.tar.gz" \
+            | tar xz --strip-components=1 -C /usr/local/bin "prometheus-${PROM_VERSION}.linux-amd64/promtool"
           promtool check rules mixin/multiroom.rules.yml
           promtool test rules mixin/multiroom.rules.test.yml
       # v8 action targets golangci-lint v2 (v6 installs v1, which rejects the v2
