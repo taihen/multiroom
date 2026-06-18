@@ -112,6 +112,7 @@ type supervisor struct {
 
 type managedReader struct {
 	src    collector.StreamSource
+	spec   config.Stream // last-applied spec, used to detect in-place changes
 	cancel context.CancelFunc
 }
 
@@ -148,14 +149,22 @@ func (s *supervisor) apply(ctx context.Context, streams []config.Stream) {
 		}
 	}
 	for name, st := range desired {
-		if _, ok := s.readers[name]; ok {
-			continue
+		if mr, ok := s.readers[name]; ok {
+			if mr.spec == st {
+				continue // unchanged: leave the reader and its counters alone
+			}
+			// group/port/source_ip changed: the old socket is bound to the old
+			// group, so restart on the new spec rather than silently ignoring it.
+			mr.cancel()
+			delete(s.readers, name)
+			s.log.Info("restarting stream on config change", "name", name)
 		}
 		rctx, cancel := context.WithCancel(ctx)
 		rd := stream.NewReader(st, s.iface, s.table, s.log)
 		go rd.Run(rctx)
 		s.readers[name] = &managedReader{
 			src:    collector.StreamSource{Name: st.Name, Group: st.Group, Label: st.ChannelLabel, Stats: rd.Stats()},
+			spec:   st,
 			cancel: cancel,
 		}
 		s.log.Info("started stream", "name", name, "group", st.Group)

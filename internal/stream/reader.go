@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -74,15 +75,26 @@ func (r *Reader) runOnce(ctx context.Context) error {
 	lc := net.ListenConfig{Control: func(_, _ string, c syscall.RawConn) error {
 		return c.Control(func(fd uintptr) {
 			_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_REUSEADDR, 1)
+			// Allow two readers on the same group+port (e.g. an ASM and an SSM
+			// view of one channel). Distinct groups no longer collide because we
+			// bind the group address below, but identical group+port still need
+			// SO_REUSEPORT to coexist.
+			_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_REUSEPORT, 1)
 			_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_RCVBUF, rcvBufBytes)
 			// SO_RXQ_OVFL backs kernel_rx_drops_total; if it fails to enable,
 			// that metric silently stays 0, so capture the error and log it.
 			ovflErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_RXQ_OVFL, 1)
 		})
 	}}
-	conn, err := lc.ListenPacket(ctx, "udp4", fmt.Sprintf("0.0.0.0:%d", r.cfg.Port))
+	// Bind to the multicast group, NOT 0.0.0.0. An INADDR_ANY bind is filtered
+	// by port only: with several streams sharing a port (the IPTV norm) every
+	// socket would receive every co-port group's datagrams and conflate the
+	// channels. Binding the group address makes the kernel deliver only this
+	// group's datagrams here.
+	bindAddr := net.JoinHostPort(r.cfg.Group, strconv.Itoa(r.cfg.Port))
+	conn, err := lc.ListenPacket(ctx, "udp4", bindAddr)
 	if err != nil {
-		return fmt.Errorf("listen: %w", err)
+		return fmt.Errorf("listen %s: %w", bindAddr, err)
 	}
 	defer func() { _ = conn.Close() }()
 	if ovflErr != nil {

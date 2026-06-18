@@ -140,16 +140,17 @@ golangci-lint on every PR; tagged releases build the `.deb` via goreleaser.
   number, so out-of-order packets cannot be distinguished from loss — they fold
   into `ts_continuity_errors_total`. `rtp_reorder_total` is RTP-only. On a single
   customer drop (one network path) reorder is effectively zero anyway.
-- **`kernel_rx_drops_total` is currently always 0.** The socket enables
-  `SO_RXQ_OVFL`, but parsing the per-datagram out-of-band drop counter is not yet
-  wired up. The counter exists so dashboards/alerts can reference it; populating
-  it is a planned follow-up.
 - **Stream reconciliation is keyed on `name`.** Adding or removing a stream
   hot-reloads cleanly. Changing the `group`/`port`/`source_ip` of an *existing*
-  stream while keeping the same `name` is not picked up — rename it (or restart)
-  to apply such a change.
+  stream restarts just that reader on the new socket; its counters reset, all
+  other streams keep running.
 - **PMT detection depends on a well-formed PAT.** PMT sections on PIDs the PAT
   never advertises are not tracked; timeout latency is bounded by `table_timeout`.
+- **`kernel_rx_drops_total` needs `SO_RXQ_OVFL` and only counts after the first
+  overflow.** The kernel attaches the cumulative drop count to the next datagram
+  after a receive-buffer overflow, so the counter stays 0 until one occurs. If
+  the socket cannot enable `SO_RXQ_OVFL` it stays 0 permanently (logged at
+  startup). The count is tracked as deltas, staying monotonic across reconnects.
 
 ## License
 
