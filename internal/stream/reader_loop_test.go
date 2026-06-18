@@ -32,7 +32,7 @@ type fakeStep struct {
 
 // fakeSource is a scriptable packetSource. After its steps are exhausted it
 // invokes onEnd (used to cancel the context) and returns a timeout so pump's
-// loop wakes, ticks, and then exits on the cancelled context.
+// loop wakes and then exits on the cancelled context.
 type fakeSource struct {
 	steps  []fakeStep
 	idx    int
@@ -81,10 +81,11 @@ func msgWith(dg, oob []byte) ipv4.Message {
 }
 
 func testReader() *Reader {
+	st := &tsparse.Stats{}
 	return &Reader{
-		stats: &tsparse.Stats{},
-		log:   slog.New(slog.NewTextHandler(io.Discard, nil)),
-		table: time.Second,
+		stats:  st,
+		parser: tsparse.NewParser(st, time.Second),
+		log:    slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 }
 
@@ -104,7 +105,7 @@ func TestPumpRxqOvflDeltaMonotonic(t *testing.T) {
 		},
 	}
 
-	if err := r.pump(ctx, src, tsparse.NewParser(r.stats, time.Second)); err != nil {
+	if err := r.pump(ctx, src); err != nil {
 		t.Fatalf("pump returned error: %v", err)
 	}
 
@@ -124,20 +125,20 @@ func TestPumpReturnsReadError(t *testing.T) {
 	want := io.ErrUnexpectedEOF
 	src := &fakeSource{steps: []fakeStep{{err: want}}}
 
-	if err := r.pump(context.Background(), src, tsparse.NewParser(r.stats, time.Second)); err != want {
+	if err := r.pump(context.Background(), src); err != want {
 		t.Fatalf("pump error = %v, want %v", err, want)
 	}
 }
 
 // TestPumpTimeoutKeepsLooping verifies a read timeout does not return an error:
-// pump must keep ticking through silence until the context is cancelled.
+// pump must keep looping through silence until the context is cancelled.
 func TestPumpTimeoutKeepsLooping(t *testing.T) {
 	r := testReader()
 	ctx, cancel := context.WithCancel(context.Background())
 	// No scripted steps => every ReadBatch cancels then returns a timeout.
 	src := &fakeSource{onEnd: cancel}
 
-	if err := r.pump(ctx, src, tsparse.NewParser(r.stats, time.Second)); err != nil {
+	if err := r.pump(ctx, src); err != nil {
 		t.Fatalf("pump returned error on timeout path: %v", err)
 	}
 }

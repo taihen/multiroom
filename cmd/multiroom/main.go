@@ -44,6 +44,7 @@ func main() {
 
 	sup := newSupervisor(cfg.Interface, cfg.TableTimeout, log)
 	sup.apply(ctx, cfg.Streams)
+	go sup.runTicker(ctx)
 
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
@@ -112,7 +113,8 @@ type supervisor struct {
 
 type managedReader struct {
 	src    collector.StreamSource
-	spec   config.Stream // last-applied spec, used to detect in-place changes
+	reader *stream.Reader // long-lived parser is ticked centrally (see runTicker)
+	spec   config.Stream  // last-applied spec, used to detect in-place changes
 	cancel context.CancelFunc
 }
 
@@ -164,10 +166,34 @@ func (s *supervisor) apply(ctx context.Context, streams []config.Stream) {
 		go rd.Run(rctx)
 		s.readers[name] = &managedReader{
 			src:    collector.StreamSource{Name: st.Name, Group: st.Group, Label: st.ChannelLabel, Stats: rd.Stats()},
+			reader: rd,
 			spec:   st,
 			cancel: cancel,
 		}
 		s.log.Info("started stream", "name", name, "group", st.Group)
+	}
+}
+
+// runTicker drives every reader's parser on a single ~1s cadence, independent
+// of each reader's socket I/O. This guarantees time-derived metrics (bitrate,
+// PAT/PMT timeouts) keep advancing while a reader is blocked in recvmmsg or
+// sitting in its reconnect backoff — i.e. exactly during an outage. With the
+// socket down the byte counter stops growing, so Tick computes a zero delta and
+// bitrate_bps decays to 0 instead of freezing at its last value.
+func (s *supervisor) runTicker(ctx context.Context) {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-t.C:
+			s.mu.RLock()
+			for _, mr := range s.readers {
+				mr.reader.Parser().Tick(now)
+			}
+			s.mu.RUnlock()
+		}
 	}
 }
 

@@ -12,8 +12,6 @@ import (
 
 	"golang.org/x/net/ipv4"
 	"golang.org/x/sys/unix"
-
-	"github.com/taihen/multiroom/internal/tsparse"
 )
 
 // Run joins the group and reads until ctx is cancelled. It self-heals: on any
@@ -53,7 +51,10 @@ func (r *Reader) runOnce(ctx context.Context) (err error) {
 		return err
 	}
 	defer func() { _ = src.Close() }()
-	return r.pump(ctx, src, tsparse.NewParser(r.stats, r.table))
+	// Fresh socket => fresh CC/RTP baseline, but keep the bitrate/table windows
+	// alive so the central ticker can keep emitting fresh metrics across the gap.
+	r.parser.ResetLink()
+	return r.pump(ctx, src)
 }
 
 // dial performs all OS-touching setup and returns a ready packetSource.

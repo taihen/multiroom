@@ -43,6 +43,21 @@ type Parser struct {
 	lastTickTime  time.Time
 }
 
+// ResetLink clears the link-layer parse baseline (per-PID continuity and RTP
+// sequence/jitter state) without touching the time-based machinery (bitrate
+// window, PAT/PMT freshness). A Reader calls it on every socket reconnect: the
+// new socket starts a fresh CC/RTP baseline, but the byte-delta and table
+// timeout windows must keep spanning the outage so Tick can keep producing
+// fresh telemetry while the link is down.
+func (p *Parser) ResetLink() {
+	clear(p.lastCC)
+	clear(p.ccInit)
+	clear(p.dupSeen)
+	p.rtpInit = false
+	p.jitterInit = false
+	p.jitter = 0
+}
+
 // NewParser returns a parser writing into st.
 func NewParser(st *Stats, tableTimeout time.Duration) *Parser {
 	return &Parser{

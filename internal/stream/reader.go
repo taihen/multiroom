@@ -26,22 +26,30 @@ const (
 	oobBytes    = 64 // room for one SO_RXQ_OVFL control message (uint32 + cmsghdr)
 )
 
-// Reader owns one stream's socket and parser.
+// Reader owns one stream's socket and parser. The parser is long-lived: it
+// survives socket reconnects so its time-based metrics (bitrate, PAT/PMT
+// freshness) keep advancing while the read loop is in backoff. Only the
+// link-layer baseline is reset per reconnect, via parser.ResetLink.
 type Reader struct {
-	cfg   config.Stream
-	stats *tsparse.Stats
-	iface string
-	log   *slog.Logger
-	table time.Duration
+	cfg    config.Stream
+	stats  *tsparse.Stats
+	parser *tsparse.Parser
+	iface  string
+	log    *slog.Logger
 }
 
 // NewReader constructs a reader; Stats is exposed for the collector.
 func NewReader(cfg config.Stream, iface string, table time.Duration, log *slog.Logger) *Reader {
-	return &Reader{cfg: cfg, stats: &tsparse.Stats{}, iface: iface, log: log, table: table}
+	st := &tsparse.Stats{}
+	return &Reader{cfg: cfg, stats: st, parser: tsparse.NewParser(st, table), iface: iface, log: log}
 }
 
 // Stats returns the live stats pointer.
 func (r *Reader) Stats() *tsparse.Stats { return r.stats }
+
+// Parser returns the long-lived parser so the supervisor's central ticker can
+// drive Tick independently of this reader's socket state.
+func (r *Reader) Parser() *tsparse.Parser { return r.parser }
 
 // packetSource abstracts the multicast socket so pump can be driven by a fake in
 // tests on any platform. The production impl (ipv4Source, linux-only) wraps an
@@ -67,11 +75,11 @@ func makeMessages() []ipv4.Message {
 
 // pump is the orchestration loop. It makes no OS calls, so it is fully testable
 // with a fake packetSource. It reads batches, feeds each datagram to the parser,
-// folds SO_RXQ_OVFL drop deltas into the counter, and fires Tick on a ~1s
-// cadence. The per-read deadline guarantees a wake at least once per second even
-// while the stream is silent — exactly when PAT/PMT timeouts and bitrate-to-zero
-// must still be reported.
-func (r *Reader) pump(ctx context.Context, src packetSource, parser *tsparse.Parser) error {
+// and folds SO_RXQ_OVFL drop deltas into the counter. It does NOT fire Tick:
+// cadence is owned by the supervisor's central ticker so time-based metrics keep
+// advancing even while this loop is in backoff. The per-read deadline still
+// bounds how long a silent stream blocks before re-checking ctx.
+func (r *Reader) pump(ctx context.Context, src packetSource) error {
 	ms := makeMessages()
 
 	// Per-socket overflow accounting. SO_RXQ_OVFL reports a cumulative drop
@@ -81,26 +89,17 @@ func (r *Reader) pump(ctx context.Context, src packetSource, parser *tsparse.Par
 	var lastDrops uint32
 	var haveLast bool
 
-	lastTick := time.Now()
-	tick := func(now time.Time) {
-		if now.Sub(lastTick) >= time.Second {
-			parser.Tick(now)
-			lastTick = now
-		}
-	}
-
 	for ctx.Err() == nil {
 		n, err := src.ReadBatch(ms, time.Now().Add(time.Second))
 		if err != nil {
 			if ne, ok := err.(net.Error); ok && ne.Timeout() {
-				tick(time.Now()) // keep ticking while the stream is silent
-				continue
+				continue // silence is fine; the central ticker keeps metrics fresh
 			}
 			return err
 		}
 		now := time.Now()
 		for i := range n {
-			parser.Feed(now, ms[i].Buffers[0][:ms[i].N])
+			r.parser.Feed(now, ms[i].Buffers[0][:ms[i].N])
 			if ms[i].NN > 0 {
 				if d, ok := parseRxqOvfl(ms[i].OOB[:ms[i].NN]); ok {
 					if haveLast && d >= lastDrops {
@@ -110,7 +109,6 @@ func (r *Reader) pump(ctx context.Context, src packetSource, parser *tsparse.Par
 				}
 			}
 		}
-		tick(now)
 	}
 	return nil
 }
