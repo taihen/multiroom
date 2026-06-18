@@ -70,11 +70,14 @@ func (r *Reader) runOnce(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("interface %q: %w", r.iface, err)
 	}
+	var ovflErr error
 	lc := net.ListenConfig{Control: func(_, _ string, c syscall.RawConn) error {
 		return c.Control(func(fd uintptr) {
 			_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_REUSEADDR, 1)
 			_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_RCVBUF, rcvBufBytes)
-			_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_RXQ_OVFL, 1)
+			// SO_RXQ_OVFL backs kernel_rx_drops_total; if it fails to enable,
+			// that metric silently stays 0, so capture the error and log it.
+			ovflErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_RXQ_OVFL, 1)
 		})
 	}}
 	conn, err := lc.ListenPacket(ctx, "udp4", fmt.Sprintf("0.0.0.0:%d", r.cfg.Port))
@@ -82,6 +85,10 @@ func (r *Reader) runOnce(ctx context.Context) error {
 		return fmt.Errorf("listen: %w", err)
 	}
 	defer func() { _ = conn.Close() }()
+	if ovflErr != nil {
+		r.log.Error("SO_RXQ_OVFL enable failed; kernel_rx_drops_total will stay 0",
+			"name", r.cfg.Name, "err", ovflErr)
+	}
 
 	pc := ipv4.NewPacketConn(conn)
 	group := &net.UDPAddr{IP: net.ParseIP(r.cfg.Group)}
