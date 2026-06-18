@@ -66,6 +66,26 @@ streams:
 	if cfg.StaleTimeout.Seconds() != 5 {
 		t.Errorf("default StaleTimeout = %v, want 5s", cfg.StaleTimeout)
 	}
+	if cfg.RejoinAfter.Seconds() != 30 {
+		t.Errorf("default RejoinAfter = %v, want 30s", cfg.RejoinAfter)
+	}
+}
+
+func TestLoadParsesRejoinAfter(t *testing.T) {
+	p := writeTemp(t, `
+rejoin_after: 10s
+streams:
+  - name: a
+    group: 239.1.1.1
+    port: 5000
+`)
+	cfg, err := Load(p)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.RejoinAfter.Seconds() != 10 {
+		t.Errorf("RejoinAfter = %v, want 10s", cfg.RejoinAfter)
+	}
 }
 
 func TestValidateRejectsBadGroup(t *testing.T) {

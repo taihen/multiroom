@@ -45,6 +45,7 @@ type Collector struct {
 	scrambled *prometheus.Desc
 	rxDrops   *prometheus.Desc
 	joinErr   *prometheus.Desc
+	rejoins   *prometheus.Desc
 	rtpLost   *prometheus.Desc
 	rtpReord  *prometheus.Desc
 	rtpJitter *prometheus.Desc
@@ -77,6 +78,7 @@ func New(src Source, staleTimeout time.Duration, nowFn func() time.Time) *Collec
 		scrambled: desc("ts_scrambled", "1 if scrambled TS packets were observed."),
 		rxDrops:   desc("kernel_rx_drops_total", "Kernel UDP receive-buffer drops (SO_RXQ_OVFL)."),
 		joinErr:   desc("stream_join_errors_total", "Multicast join failures."),
+		rejoins:   desc("stream_rejoins_total", "Forced multicast re-joins after datagram silence (membership recovery)."),
 		rtpLost:   desc("rtp_packets_lost_total", "RTP packets lost (sequence gaps)."),
 		rtpReord:  desc("rtp_reorder_total", "RTP packets received out of order."),
 		rtpJitter: desc("rtp_jitter_seconds", "RFC 3550 interarrival jitter, seconds."),
@@ -122,6 +124,7 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 		ct(c.pmtErr, snap.PMTErrors)
 		ct(c.rxDrops, snap.KernelRxDrops)
 		ct(c.joinErr, snap.JoinErrors)
+		ct(c.rejoins, snap.Rejoins)
 		scr := 0.0
 		if snap.Scrambled {
 			scr = 1

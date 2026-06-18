@@ -3,6 +3,7 @@ listen: ":9886"
 interface: eth0          # NIC plugged into the customer multicast port
 stale_timeout: 5s        # no datagram within this window => stream_up=0
 table_timeout: 2s        # PAT/PMT not refreshed within this => pat/pmt error
+rejoin_after: 30s        # silence this long => tear down socket and re-issue the IGMP join
 
 streams:
   - name: bbc_one_hd

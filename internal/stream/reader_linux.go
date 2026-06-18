@@ -4,6 +4,7 @@ package stream
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"strconv"
@@ -19,7 +20,20 @@ import (
 func (r *Reader) Run(ctx context.Context) {
 	backoff := time.Second
 	for ctx.Err() == nil {
-		if err := r.runOnce(ctx); err != nil {
+		err := r.runOnce(ctx)
+		switch {
+		case err == nil:
+			backoff = time.Second
+		case errors.Is(err, errSilentRejoin):
+			// Deliberate recovery after silence, not a fault: count it
+			// separately and re-dial immediately so the kernel re-issues the
+			// IGMP join. Distinguishes a flapping membership (rejoins climb,
+			// then up recovers) from a dead source (rejoins climb, up stays 0).
+			r.stats.Rejoins.Add(1)
+			r.log.Info("re-joining multicast group after silence",
+				"name", r.cfg.Name, "group", r.cfg.Group)
+			backoff = time.Second
+		default:
 			r.stats.JoinErrors.Add(1)
 			r.log.Error("stream reader error", "name", r.cfg.Name, "err", err)
 			select {
@@ -30,9 +44,7 @@ func (r *Reader) Run(ctx context.Context) {
 			if backoff < 30*time.Second {
 				backoff *= 2
 			}
-			continue
 		}
-		backoff = time.Second
 	}
 }
 
@@ -63,7 +75,7 @@ func (r *Reader) dial(ctx context.Context) (packetSource, error) {
 	if err != nil {
 		return nil, fmt.Errorf("interface %q: %w", r.iface, err)
 	}
-	var ovflErr error
+	var ovflErr, tsErr error
 	lc := net.ListenConfig{Control: func(_, _ string, c syscall.RawConn) error {
 		return c.Control(func(fd uintptr) {
 			_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_REUSEADDR, 1)
@@ -76,6 +88,11 @@ func (r *Reader) dial(ctx context.Context) (packetSource, error) {
 			// SO_RXQ_OVFL backs kernel_rx_drops_total; if it fails to enable,
 			// that metric silently stays 0, so capture the error and log it.
 			ovflErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_RXQ_OVFL, 1)
+			// SO_TIMESTAMPNS attaches a per-datagram kernel receive timestamp so
+			// jitter is measured from true arrival spacing, not the single instant
+			// a whole recvmmsg batch is drained. If it fails, pump falls back to a
+			// per-batch wall-clock time, so capture the error and log it.
+			tsErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_TIMESTAMPNS, 1)
 		})
 	}}
 	// Bind to the multicast group, NOT 0.0.0.0. An INADDR_ANY bind is filtered
@@ -91,6 +108,10 @@ func (r *Reader) dial(ctx context.Context) (packetSource, error) {
 	if ovflErr != nil {
 		r.log.Error("SO_RXQ_OVFL enable failed; kernel_rx_drops_total will stay 0",
 			"name", r.cfg.Name, "err", ovflErr)
+	}
+	if tsErr != nil {
+		r.log.Error("SO_TIMESTAMPNS enable failed; jitter falls back to per-batch wall-clock",
+			"name", r.cfg.Name, "err", tsErr)
 	}
 
 	pc := ipv4.NewPacketConn(conn)

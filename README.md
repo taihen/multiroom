@@ -47,6 +47,7 @@ All series carry the labels `name` (the configured stream id) and `channel`
 | `multiroom_rtp_jitter_seconds` | gauge | RFC 3550 interarrival jitter (RTP streams only) |
 | `multiroom_kernel_rx_drops_total` | counter | Kernel UDP receive-buffer drops (see limitations) |
 | `multiroom_stream_join_errors_total` | counter | Multicast join failures (e.g. SSM not supported) |
+| `multiroom_stream_rejoins_total` | counter | Forced re-joins after `rejoin_after` of silence (membership recovery) |
 | `multiroom_config_streams` | gauge | Number of streams currently configured |
 | `multiroom_build_info{version}` | gauge | Always 1; carries the build version |
 
@@ -61,6 +62,7 @@ listen: ":9886"
 interface: eth0          # NIC plugged into the customer multicast port
 stale_timeout: 5s        # no datagram within this window => stream_up=0
 table_timeout: 2s        # PAT/PMT not refreshed within this => pat/pmt error
+rejoin_after: 30s        # silence this long => tear down socket and re-issue the IGMP join
 
 streams:
   - name: bbc_one_hd
