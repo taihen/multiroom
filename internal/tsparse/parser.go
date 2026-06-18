@@ -178,11 +178,14 @@ func (p *Parser) checkContinuity(pid uint16, cc uint8, hasPayload bool, afc uint
 	}
 }
 
-// checkTables records PAT/PMT presence. PAT (PID 0) advertises PMT PIDs;
-// PMT packets on those PIDs refresh their own last-seen time. Section parsing
-// is intentionally minimal — presence/freshness is what TR 101 290 P1 needs.
+// checkTables records PAT/PMT presence. PAT (PID 0) advertises every program's
+// PMT PID; PMT packets on those PIDs refresh their own last-seen time. Section
+// parsing is intentionally minimal — presence/freshness is what TR 101 290 P1
+// needs — but the PAT program loop follows the real PSI byte layout so it works
+// against broadcast tables, not just synthetic fixtures.
 //
-// PMT detection depends on a well-formed PAT advertising the PMT PID; PMT
+// Assumes a single-section PAT carried within one TS packet (the SPTS/IPTV
+// norm). PMT detection depends on a well-formed PAT advertising the PMT PID; PMT
 // sections on PIDs not listed in the PAT are not tracked. PAT/PMT timeout
 // latency is bounded by tableTimeout, not the table repetition interval.
 func (p *Parser) checkTables(now time.Time, pid uint16, pkt []byte) {
@@ -192,7 +195,7 @@ func (p *Parser) checkTables(now time.Time, pid uint16, pkt []byte) {
 	}
 	ptr := int(pkt[4])
 	tidIdx := 5 + ptr
-	if tidIdx >= len(pkt) {
+	if tidIdx+3 > len(pkt) {
 		return
 	}
 	tableID := pkt[tidIdx]
@@ -203,14 +206,23 @@ func (p *Parser) checkTables(now time.Time, pid uint16, pkt []byte) {
 	if pid == 0x0000 && tableID == 0x00 {
 		p.lastPAT = now
 		p.patSeen = true
-		// program entry PMT PID at tidIdx+8..+9 (test-aligned minimal layout)
-		if tidIdx+9 < len(pkt) {
-			pmtPID := uint16(pkt[tidIdx+8]&0x1f)<<8 | uint16(pkt[tidIdx+9])
-			if pmtPID != 0 {
-				if !p.pmtPIDs[pmtPID] {
-					p.pmtPIDs[pmtPID] = true
-					p.lastPMT[pmtPID] = now // seed so a brand-new PMT isn't instantly stale
-				}
+		// PAT section layout from tidIdx (table_id): +1..+2 section_length,
+		// +3..+4 transport_stream_id, +5 version, +6 section_number,
+		// +7 last_section_number, then 4-byte program entries from +8, ending
+		// before the 4-byte CRC_32. Each entry: program_number (2B) +
+		// program_map_PID (13 bits in the low part of the next 2B).
+		secLen := int(pkt[tidIdx+1]&0x0f)<<8 | int(pkt[tidIdx+2])
+		// exclude CRC_32; clamp to packet end for truncated/multi-packet sections
+		end := min(tidIdx+3+secLen-4, len(pkt))
+		for i := tidIdx + 8; i+4 <= end; i += 4 {
+			programNumber := uint16(pkt[i])<<8 | uint16(pkt[i+1])
+			if programNumber == 0 {
+				continue // network_PID (NIT), not a PMT
+			}
+			pmtPID := uint16(pkt[i+2]&0x1f)<<8 | uint16(pkt[i+3])
+			if pmtPID != 0 && !p.pmtPIDs[pmtPID] {
+				p.pmtPIDs[pmtPID] = true
+				p.lastPMT[pmtPID] = now // seed so a brand-new PMT isn't instantly stale
 			}
 		}
 		return
