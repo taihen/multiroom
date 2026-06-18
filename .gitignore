@@ -3,3 +3,6 @@
 *.deb
 *.pcap
 coverage.out
+
+# Local-only planning/design notes — never published
+/docs/
