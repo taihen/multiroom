@@ -41,6 +41,7 @@ All series carry the labels `name` (the configured stream id) and `channel`
 | `multiroom_ts_continuity_errors_total` | counter | Continuity-counter errors (aggregated over all PIDs) |
 | `multiroom_ts_pat_errors_total` | counter | PAT missing/timeout (TR 101 290) |
 | `multiroom_ts_pmt_errors_total` | counter | PMT missing/timeout (TR 101 290) |
+| `multiroom_ts_crc_errors_total` | counter | PSI section CRC_32 failures (TR 101 290) |
 | `multiroom_ts_scrambled` | gauge | 1 if scrambled TS packets were observed |
 | `multiroom_rtp_packets_lost_total` | counter | RTP sequence gaps (RTP streams only) |
 | `multiroom_rtp_reorder_total` | counter | RTP packets out of order (RTP streams only) |
@@ -148,6 +149,12 @@ golangci-lint on every PR; tagged releases build the `.deb` via goreleaser.
   other streams keep running.
 - **PMT detection depends on a well-formed PAT.** PMT sections on PIDs the PAT
   never advertises are not tracked; timeout latency is bounded by `table_timeout`.
+  PAT/PMT sections are CRC_32-validated before use: a corrupt section is dropped
+  and counted in `ts_crc_errors_total` rather than poisoning PMT tracking, and
+  the tracked PMT-PID set is rebuilt from each valid PAT so lineup changes prune
+  stale entries. Only single-packet sections (the SPTS/IPTV norm) are validated;
+  a section spanning multiple TS packets cannot be CRC-checked here and is
+  skipped rather than trusted.
 - **`kernel_rx_drops_total` needs `SO_RXQ_OVFL` and only counts after the first
   overflow.** The kernel attaches the cumulative drop count to the next datagram
   after a receive-buffer overflow, so the counter stays 0 until one occurs. If

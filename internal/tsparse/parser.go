@@ -184,10 +184,19 @@ func (p *Parser) checkContinuity(pid uint16, cc uint8, hasPayload bool, afc uint
 // needs — but the PAT program loop follows the real PSI byte layout so it works
 // against broadcast tables, not just synthetic fixtures.
 //
-// Assumes a single-section PAT carried within one TS packet (the SPTS/IPTV
-// norm). PMT detection depends on a well-formed PAT advertising the PMT PID; PMT
-// sections on PIDs not listed in the PAT are not tracked. PAT/PMT timeout
-// latency is bounded by tableTimeout, not the table repetition interval.
+// Every section is CRC_32-validated before its contents are trusted. The probe
+// exists to watch impaired streams, so corrupt PAT/PMT packets are expected;
+// without the check a single garbled PAT injects bogus PMT PIDs that then time
+// out forever (false ts_pmt_errors) and leak into the tracking maps. A failed
+// CRC increments ts_crc_errors_total (TR 101 290 CRC_error) and the section is
+// dropped. The PMT-PID set is rebuilt from each valid PAT, so a lineup change
+// (or a prior bad insert) prunes stale PIDs instead of accumulating them.
+//
+// Assumes a single-section PAT/PMT carried within one TS packet (the SPTS/IPTV
+// norm); a multi-packet section cannot be CRC-validated here and is skipped
+// rather than trusted. PMT detection depends on a well-formed PAT advertising
+// the PMT PID; PMT sections on PIDs not listed in the PAT are not tracked.
+// PAT/PMT timeout latency is bounded by tableTimeout, not the repetition rate.
 func (p *Parser) checkTables(now time.Time, pid uint16, pkt []byte) {
 	pusi := pkt[1]&0x40 != 0
 	if !pusi {
@@ -203,33 +212,58 @@ func (p *Parser) checkTables(now time.Time, pid uint16, pkt []byte) {
 	p.tablesMu.Lock()
 	defer p.tablesMu.Unlock()
 
-	if pid == 0x0000 && tableID == 0x00 {
+	// Only PAT (PID 0, table 0x00) and PMT (an advertised PID, table 0x02) are
+	// sections we track. Any other PUSI packet — e.g. a PES start on a video PID,
+	// where pkt[4] is not a pointer_field — must be left untouched and never
+	// CRC-validated, or it would be miscounted as a CRC error.
+	isPAT := pid == 0x0000 && tableID == 0x00
+	isPMT := tableID == 0x02 && p.pmtPIDs[pid]
+	if !isPAT && !isPMT {
+		return
+	}
+
+	// Section layout from tidIdx (table_id): +1..+2 section_length (low 12 bits),
+	// then section_length bytes ending with a 4-byte CRC_32.
+	secLen := int(pkt[tidIdx+1]&0x0f)<<8 | int(pkt[tidIdx+2])
+	secEnd := tidIdx + 3 + secLen
+	if secLen < 4 || secEnd > len(pkt) {
+		return // truncated or multi-packet section: cannot validate, do not trust
+	}
+	if mpegCRC32(pkt[tidIdx:secEnd]) != 0 {
+		p.stats.CRCErrors.Add(1)
+		return
+	}
+
+	if isPAT {
 		p.lastPAT = now
 		p.patSeen = true
-		// PAT section layout from tidIdx (table_id): +1..+2 section_length,
-		// +3..+4 transport_stream_id, +5 version, +6 section_number,
-		// +7 last_section_number, then 4-byte program entries from +8, ending
-		// before the 4-byte CRC_32. Each entry: program_number (2B) +
-		// program_map_PID (13 bits in the low part of the next 2B).
-		secLen := int(pkt[tidIdx+1]&0x0f)<<8 | int(pkt[tidIdx+2])
-		// exclude CRC_32; clamp to packet end for truncated/multi-packet sections
-		end := min(tidIdx+3+secLen-4, len(pkt))
-		for i := tidIdx + 8; i+4 <= end; i += 4 {
+		// Program entries are 4 bytes each from +8, ending before the 4-byte
+		// CRC_32: program_number (2B) + program_map_PID (13 bits in the low part
+		// of the next 2B). Rebuild the tracked set from this authoritative PAT.
+		next := make(map[uint16]bool)
+		for i := tidIdx + 8; i+4 <= secEnd-4; i += 4 {
 			programNumber := uint16(pkt[i])<<8 | uint16(pkt[i+1])
 			if programNumber == 0 {
 				continue // network_PID (NIT), not a PMT
 			}
 			pmtPID := uint16(pkt[i+2]&0x1f)<<8 | uint16(pkt[i+3])
-			if pmtPID != 0 && !p.pmtPIDs[pmtPID] {
-				p.pmtPIDs[pmtPID] = true
+			if pmtPID == 0 {
+				continue
+			}
+			next[pmtPID] = true
+			if _, ok := p.lastPMT[pmtPID]; !ok {
 				p.lastPMT[pmtPID] = now // seed so a brand-new PMT isn't instantly stale
 			}
 		}
+		for id := range p.lastPMT {
+			if !next[id] {
+				delete(p.lastPMT, id) // no longer advertised: stop timing it out
+			}
+		}
+		p.pmtPIDs = next
 		return
 	}
-	if p.pmtPIDs[pid] && tableID == 0x02 {
-		p.lastPMT[pid] = now
-	}
+	p.lastPMT[pid] = now // isPMT: refresh freshness
 }
 
 // Tick is called on a fixed cadence (≈1s). It flags PAT/PMT timeouts and

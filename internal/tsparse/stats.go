@@ -13,6 +13,7 @@ type Stats struct {
 	ContinuityErrors atomic.Uint64
 	PATErrors        atomic.Uint64
 	PMTErrors        atomic.Uint64
+	CRCErrors        atomic.Uint64
 	JoinErrors       atomic.Uint64
 	Rejoins          atomic.Uint64
 	KernelRxDrops    atomic.Uint64
@@ -50,6 +51,7 @@ type Snapshot struct {
 	ContinuityErrors   uint64
 	PATErrors          uint64
 	PMTErrors          uint64
+	CRCErrors          uint64
 	JoinErrors         uint64
 	Rejoins            uint64
 	KernelRxDrops      uint64
@@ -72,6 +74,7 @@ func (s *Stats) Snapshot() Snapshot {
 		ContinuityErrors:   s.ContinuityErrors.Load(),
 		PATErrors:          s.PATErrors.Load(),
 		PMTErrors:          s.PMTErrors.Load(),
+		CRCErrors:          s.CRCErrors.Load(),
 		JoinErrors:         s.JoinErrors.Load(),
 		Rejoins:            s.Rejoins.Load(),
 		KernelRxDrops:      s.KernelRxDrops.Load(),

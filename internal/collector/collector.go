@@ -42,6 +42,7 @@ type Collector struct {
 	ccErr     *prometheus.Desc
 	patErr    *prometheus.Desc
 	pmtErr    *prometheus.Desc
+	crcErr    *prometheus.Desc
 	scrambled *prometheus.Desc
 	rxDrops   *prometheus.Desc
 	joinErr   *prometheus.Desc
@@ -75,6 +76,7 @@ func New(src Source, staleTimeout time.Duration, nowFn func() time.Time) *Collec
 		ccErr:     desc("ts_continuity_errors_total", "TS continuity-counter errors (all PIDs)."),
 		patErr:    desc("ts_pat_errors_total", "PAT errors/timeouts (TR 101 290)."),
 		pmtErr:    desc("ts_pmt_errors_total", "PMT errors/timeouts (TR 101 290)."),
+		crcErr:    desc("ts_crc_errors_total", "PSI section CRC_32 failures (TR 101 290)."),
 		scrambled: desc("ts_scrambled", "1 if scrambled TS packets were observed."),
 		rxDrops:   desc("kernel_rx_drops_total", "Kernel UDP receive-buffer drops (SO_RXQ_OVFL)."),
 		joinErr:   desc("stream_join_errors_total", "Multicast join failures."),
@@ -122,6 +124,7 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 		ct(c.ccErr, snap.ContinuityErrors)
 		ct(c.patErr, snap.PATErrors)
 		ct(c.pmtErr, snap.PMTErrors)
+		ct(c.crcErr, snap.CRCErrors)
 		ct(c.rxDrops, snap.KernelRxDrops)
 		ct(c.joinErr, snap.JoinErrors)
 		ct(c.rejoins, snap.Rejoins)
