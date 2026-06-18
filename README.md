@@ -128,6 +128,16 @@ VPN). If a probe sits behind customer NAT, run a Prometheus Agent or Grafana
 Alloy alongside it to `remote_write` outbound — the exporter itself stays a
 dumb pull target either way.
 
+## Alerting & dashboard
+
+The exporter ships raw TR 101 290 / RTP primitives; turning them into pages and
+graphs is the consumer's job, and the metric semantics are subtle (counters
+reset on reconfig, PAT/PMT errors fire once per `table_timeout` window, dead vs
+flapping membership are different signals). [`mixin/`](mixin/) ships an
+opinionated, `promtool`-tested rule set and a Grafana dashboard that encode all
+of this, so a fleet alerts identically instead of each site re-deriving it. See
+[`mixin/README.md`](mixin/README.md).
+
 ## Building from source
 
 ```bash

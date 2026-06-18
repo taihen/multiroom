@@ -1,0 +1,86 @@
+# multiroom monitoring mixin
+
+Opinionated Prometheus rules and a Grafana dashboard for the metrics exported by
+[multiroom](../README.md). They encode the TR 101 290 / RTP semantics so every
+probe in a fleet alerts identically — instead of each consumer re-deriving (and
+getting wrong) what "unhealthy" means from the raw counters.
+
+| File | Purpose |
+|------|---------|
+| `multiroom.rules.yml` | Recording + alerting rules |
+| `multiroom.rules.test.yml` | `promtool` unit tests for the rules (run in CI) |
+| `multiroom-dashboard.json` | Grafana dashboard, templated by stream `name` |
+
+## Install
+
+**Rules** — point Prometheus at the file:
+
+```yaml
+# prometheus.yml
+rule_files:
+  - /etc/prometheus/rules/multiroom.rules.yml
+```
+
+**Dashboard** — import `multiroom-dashboard.json` in Grafana and pick the
+Prometheus data source when prompted.
+
+## Verify the rules
+
+```bash
+promtool check rules mixin/multiroom.rules.yml
+promtool test rules mixin/multiroom.rules.test.yml
+```
+
+CI runs both on every PR, so the rules cannot silently drift from the exporter's
+behaviour.
+
+## Why these rules look the way they do
+
+The exporter exposes raw primitives with semantics that are easy to alert on
+incorrectly. The rules exist to get them right once:
+
+- **Counters reset on reconfig.** Changing a stream's `group`/`port`/`source_ip`
+  restarts that reader and resets its counters; so does a process restart. Every
+  rate alert uses `rate()`/`increase()`, which tolerate resets. A naive
+  `some_total > N` over a window that spans a reload would false-fire.
+
+- **Dead vs flapping vs join-failure are three different things.**
+  `MultiroomStreamDown` fires only when a stream is silent **and** not recovering
+  (`stream_rejoins_total` flat). `MultiroomMembershipFlapping` watches rejoins
+  climbing (switch-side IGMP membership lost and re-issued).
+  `MultiroomJoinErrors` watches `stream_join_errors_total` (the dial/socket
+  itself failing — SSM unsupported, interface down, `rp_filter`). They page
+  differently because the fix is different.
+
+- **Impairment alerts are gated on `stream_up == 1`.** During a full outage,
+  PAT/PMT errors climb once per `table_timeout` window and continuity state is
+  meaningless. Gating keeps "down" and "degraded" from firing together for the
+  same root cause.
+
+- **Probe-induced loss is surfaced first.** `MultiroomKernelRxDrops` flags
+  `kernel_rx_drops_total` (receive-buffer overflow on the probe — raise
+  `net.core.rmem_max`). Rule this out before treating continuity errors as a
+  network fault.
+
+- **`bitrate_bps` is a 1s gauge sample; prefer the counter.** The dashboard and
+  the `multiroom:bitrate_bps:rate1m` recording rule derive bitrate from
+  `received_bytes_total` over the scrape window, which is a truer average than
+  the single-second `multiroom_bitrate_bps` gauge.
+
+- **RTP series are RTP-only.** `rtp_*` metrics exist only when the stream is RTP;
+  the rules compare the series directly, which naturally selects only RTP streams
+  (UDP streams have no such series to match).
+
+- **`ts_scrambled` is "ever observed", not "currently".** It latches to 1 for the
+  process lifetime, so it is shown as a state panel and is **not** alerted on.
+
+## Tuning
+
+Thresholds are deliberately conservative defaults. Adjust per deployment:
+
+| Alert | Default | Knob |
+|-------|---------|------|
+| `MultiroomContinuityErrors` | `> 1` err/s for 5m | path quality tolerance |
+| `MultiroomMembershipFlapping` | `>= 3` rejoins / 15m | flap sensitivity |
+| `MultiroomRTPJitterHigh` | `> 0.05` s for 5m | STB buffer headroom |
+| `MultiroomStreamDown` | `for: 2m` | outage debounce |
