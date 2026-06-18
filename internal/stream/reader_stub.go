@@ -1,27 +1,12 @@
 //go:build !linux
 
-// Package stream captures multicast TS datagrams (linux-only); this stub builds elsewhere.
 package stream
 
-import (
-	"context"
-	"log/slog"
-	"time"
+// Multicast capture is linux-only; this stub provides a no-op Run so the module
+// builds on dev machines (e.g. macOS). The cross-platform read loop (pump in
+// reader.go) is still unit-testable everywhere via a fake packetSource.
 
-	"github.com/taihen/multiroom/internal/config"
-	"github.com/taihen/multiroom/internal/tsparse"
-)
-
-// Reader is a no-op outside linux so the module builds on dev machines (macOS).
-type Reader struct{ stats *tsparse.Stats }
-
-// NewReader returns a no-op reader (multicast capture is linux-only).
-func NewReader(_ config.Stream, _ string, _ time.Duration, _ *slog.Logger) *Reader {
-	return &Reader{stats: &tsparse.Stats{}}
-}
-
-// Stats returns the live stats pointer.
-func (r *Reader) Stats() *tsparse.Stats { return r.stats }
+import "context"
 
 // Run blocks until ctx is cancelled; the stub captures nothing.
 func (r *Reader) Run(ctx context.Context) { <-ctx.Done() }

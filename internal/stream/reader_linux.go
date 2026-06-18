@@ -1,0 +1,123 @@
+//go:build linux
+
+package stream
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"strconv"
+	"syscall"
+	"time"
+
+	"golang.org/x/net/ipv4"
+	"golang.org/x/sys/unix"
+
+	"github.com/taihen/multiroom/internal/tsparse"
+)
+
+// Run joins the group and reads until ctx is cancelled. It self-heals: on any
+// socket error it records a join error and retries with backoff.
+func (r *Reader) Run(ctx context.Context) {
+	backoff := time.Second
+	for ctx.Err() == nil {
+		if err := r.runOnce(ctx); err != nil {
+			r.stats.JoinErrors.Add(1)
+			r.log.Error("stream reader error", "name", r.cfg.Name, "err", err)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(backoff):
+			}
+			if backoff < 30*time.Second {
+				backoff *= 2
+			}
+			continue
+		}
+		backoff = time.Second
+	}
+}
+
+// runOnce dials one socket and pumps it until error or cancellation. A panic in
+// the read/parse path is converted to an error so one stream's failure restarts
+// only that reader, instead of crashing the process and taking every other
+// stream on the probe down with it.
+func (r *Reader) runOnce(ctx context.Context) (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = fmt.Errorf("reader panic: %v", v)
+		}
+	}()
+	src, err := r.dial(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = src.Close() }()
+	return r.pump(ctx, src, tsparse.NewParser(r.stats, r.table))
+}
+
+// dial performs all OS-touching setup and returns a ready packetSource.
+func (r *Reader) dial(ctx context.Context) (packetSource, error) {
+	ifi, err := net.InterfaceByName(r.iface)
+	if err != nil {
+		return nil, fmt.Errorf("interface %q: %w", r.iface, err)
+	}
+	var ovflErr error
+	lc := net.ListenConfig{Control: func(_, _ string, c syscall.RawConn) error {
+		return c.Control(func(fd uintptr) {
+			_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_REUSEADDR, 1)
+			// Allow two readers on the same group+port (e.g. an ASM and an SSM
+			// view of one channel). Distinct groups no longer collide because we
+			// bind the group address below, but identical group+port still need
+			// SO_REUSEPORT to coexist.
+			_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_REUSEPORT, 1)
+			_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_RCVBUF, rcvBufBytes)
+			// SO_RXQ_OVFL backs kernel_rx_drops_total; if it fails to enable,
+			// that metric silently stays 0, so capture the error and log it.
+			ovflErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_RXQ_OVFL, 1)
+		})
+	}}
+	// Bind to the multicast group, NOT 0.0.0.0. An INADDR_ANY bind is filtered
+	// by port only: with several streams sharing a port (the IPTV norm) every
+	// socket would receive every co-port group's datagrams and conflate the
+	// channels. Binding the group address makes the kernel deliver only this
+	// group's datagrams here.
+	bindAddr := net.JoinHostPort(r.cfg.Group, strconv.Itoa(r.cfg.Port))
+	conn, err := lc.ListenPacket(ctx, "udp4", bindAddr)
+	if err != nil {
+		return nil, fmt.Errorf("listen %s: %w", bindAddr, err)
+	}
+	if ovflErr != nil {
+		r.log.Error("SO_RXQ_OVFL enable failed; kernel_rx_drops_total will stay 0",
+			"name", r.cfg.Name, "err", ovflErr)
+	}
+
+	pc := ipv4.NewPacketConn(conn)
+	group := &net.UDPAddr{IP: net.ParseIP(r.cfg.Group)}
+	if r.cfg.SourceIP != "" {
+		src := &net.UDPAddr{IP: net.ParseIP(r.cfg.SourceIP)}
+		if err := pc.JoinSourceSpecificGroup(ifi, group, src); err != nil {
+			_ = conn.Close()
+			return nil, fmt.Errorf("SSM join (%s,%s): %w", r.cfg.SourceIP, r.cfg.Group, err)
+		}
+	} else if err := pc.JoinGroup(ifi, group); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("ASM join %s: %w", r.cfg.Group, err)
+	}
+	return &ipv4Source{pc: pc, conn: conn}, nil
+}
+
+// ipv4Source is the production packetSource backed by a multicast socket.
+type ipv4Source struct {
+	pc   *ipv4.PacketConn
+	conn net.PacketConn
+}
+
+// ReadBatch sets the per-call deadline and reads one recvmmsg batch.
+func (s *ipv4Source) ReadBatch(ms []ipv4.Message, deadline time.Time) (int, error) {
+	_ = s.pc.SetReadDeadline(deadline)
+	return s.pc.ReadBatch(ms, 0)
+}
+
+// Close closes the underlying socket.
+func (s *ipv4Source) Close() error { return s.conn.Close() }
