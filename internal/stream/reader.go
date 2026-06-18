@@ -93,44 +93,41 @@ func (r *Reader) runOnce(ctx context.Context) error {
 	}
 
 	parser := tsparse.NewParser(r.stats, r.table)
-	// Scope the tick loop to this socket lifetime: cancelling on return stops it
-	// before any retry starts a fresh one, so a flapping stream cannot accumulate
-	// orphaned tick loops all writing the shared Stats.
-	tickCtx, cancelTick := context.WithCancel(ctx)
-	defer cancelTick()
-	go r.tickLoop(tickCtx, parser)
 
 	ms := make([]ipv4.Message, batchSize)
 	for i := range ms {
 		ms[i].Buffers = [][]byte{make([]byte, readMTU)}
 	}
+
+	// Tick runs inline on this goroutine, never concurrently with Feed, so
+	// Parser's non-atomic state needs no locking. The 1s read deadline below
+	// guarantees we wake at least once per second to fire it, even while the
+	// stream is silent (exactly when PAT/PMT timeouts and bitrate-to-zero
+	// must still be reported).
+	lastTick := time.Now()
+	tick := func(now time.Time) {
+		if now.Sub(lastTick) >= time.Second {
+			parser.Tick(now)
+			lastTick = now
+		}
+	}
+
 	// TODO: parse OOB SO_RXQ_OVFL counter into stats.KernelRxDrops
 	for ctx.Err() == nil {
 		_ = pc.SetReadDeadline(time.Now().Add(time.Second))
 		n, err := pc.ReadBatch(ms, 0)
 		if err != nil {
 			if ne, ok := err.(net.Error); ok && ne.Timeout() {
+				tick(time.Now()) // keep ticking while the stream is silent
 				continue
 			}
 			return err
 		}
 		now := time.Now()
-		for i := 0; i < n; i++ {
+		for i := range n {
 			parser.Feed(now, ms[i].Buffers[0][:ms[i].N])
 		}
+		tick(now)
 	}
 	return nil
-}
-
-func (r *Reader) tickLoop(ctx context.Context, p *tsparse.Parser) {
-	t := time.NewTicker(time.Second)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case now := <-t.C:
-			p.Tick(now)
-		}
-	}
 }

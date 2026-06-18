@@ -1,12 +1,20 @@
 package tsparse
 
-import "time"
+import (
+	"sync"
+	"time"
+)
 
 const nullPID = 0x1FFF
 
-// Parser holds per-stream parse state. Feed and Tick are called only by the
-// owning reader goroutine; they update the atomic Stats so the collector can
-// read concurrently. tableTimeout governs PAT/PMT staleness detection.
+// Parser holds per-stream parse state. The owning reader drives Feed and Tick
+// inline on one goroutine, so in normal operation they never overlap. The
+// table-tracking state (lastPAT/patSeen/pmtPIDs/lastPMT) is nonetheless guarded
+// by tablesMu because it is the only state both methods touch: this makes the
+// Parser safe by construction and lets `go test -race` catch any future change
+// that drives Tick from a separate goroutine. The per-packet hot path
+// (continuity, RTP, atomic counters) stays lock-free. Stats itself is atomic so
+// the collector reads concurrently.
 type Parser struct {
 	stats        *Stats
 	tableTimeout time.Duration
@@ -23,10 +31,13 @@ type Parser struct {
 	prevTS     uint32
 	jitter     float64 // RFC 3550 interarrival jitter, seconds
 
-	lastPAT time.Time
-	patSeen bool
-	pmtPIDs map[uint16]bool
-	lastPMT map[uint16]time.Time
+	// tablesMu guards the four fields below; taken only on PUSI packets (cold)
+	// and once per Tick, never on the per-packet hot path.
+	tablesMu sync.Mutex
+	lastPAT  time.Time
+	patSeen  bool
+	pmtPIDs  map[uint16]bool
+	lastPMT  map[uint16]time.Time
 
 	lastTickBytes uint64
 	lastTickTime  time.Time
@@ -171,6 +182,9 @@ func (p *Parser) checkTables(now time.Time, pid uint16, pkt []byte) {
 	}
 	tableID := pkt[tidIdx]
 
+	p.tablesMu.Lock()
+	defer p.tablesMu.Unlock()
+
 	if pid == 0x0000 && tableID == 0x00 {
 		p.lastPAT = now
 		p.patSeen = true
@@ -194,6 +208,7 @@ func (p *Parser) checkTables(now time.Time, pid uint16, pkt []byte) {
 // Tick is called on a fixed cadence (≈1s). It flags PAT/PMT timeouts and
 // computes the bitrate gauge from the byte delta since the previous tick.
 func (p *Parser) Tick(now time.Time) {
+	p.tablesMu.Lock()
 	if p.patSeen && now.Sub(p.lastPAT) > p.tableTimeout {
 		p.stats.PATErrors.Add(1)
 		p.lastPAT = now // re-arm so we count one error per timeout window
@@ -204,6 +219,7 @@ func (p *Parser) Tick(now time.Time) {
 			p.lastPMT[pid] = now
 		}
 	}
+	p.tablesMu.Unlock()
 
 	if !p.lastTickTime.IsZero() {
 		elapsed := now.Sub(p.lastTickTime).Seconds()
