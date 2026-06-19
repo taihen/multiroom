@@ -84,7 +84,10 @@ groups:
       # Probe-induced loss. Surface this BEFORE blaming the network: it means
       # the receive buffer overflowed (raise net.core.rmem_max on the probe).
       - alert: MultiroomKernelRxDrops
-        expr: multiroom:rx_drops:rate5m > 0
+        # Inlined rather than reusing multiroom:rx_drops:rate5m: that recording
+        # rule lives in another group, and cross-group evaluation order is not
+        # guaranteed, so an alert reading it can miss a cycle and flake.
+        expr: rate(multiroom_kernel_rx_drops_total[5m]) > 0
         for: 5m
         labels:
           severity: warning
@@ -96,8 +99,11 @@ groups:
 
       # Genuine transport impairment, only while the stream is actually up.
       - alert: MultiroomContinuityErrors
+        # Inlined rate() (not multiroom:cc_errors:rate5m): the recording rule is
+        # in another group, and cross-group evaluation order is not guaranteed,
+        # so reading it here can lag a cycle and flake the `for` window.
         expr: |
-          multiroom:cc_errors:rate5m > 1
+          rate(multiroom_ts_continuity_errors_total[5m]) > 1
           and on (name, channel) multiroom_stream_up == 1
         for: 5m
         labels:
