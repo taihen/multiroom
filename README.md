@@ -1,4 +1,4 @@
-# multiroom
+# Multiroom - Multicast Stream Analyzer
 
 **Is the TV signal actually reaching the customer?** multiroom is a small probe
 that answers that question and reports it to Prometheus.
