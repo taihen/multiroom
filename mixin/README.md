@@ -52,20 +52,26 @@ incorrectly. The rules exist to get them right once:
   itself failing — SSM unsupported, interface down, `rp_filter`). They page
   differently because the fix is different.
 
-- **Impairment alerts are gated on `stream_up == 1`.** During a full outage,
-  PAT/PMT errors climb once per `table_timeout` window and continuity state is
+- **Impairment alerts are gated on `stream_up == 1`.** During a full outage the
+  PAT/PMT last-seen timestamps simply go stale and continuity state is
   meaningless. Gating keeps "down" and "degraded" from firing together for the
   same root cause.
+
+- **PSI staleness is derived, not a baked-in timeout.** The exporter publishes
+  `ts_pat_last_seen_timestamp_seconds` / `ts_pmt_last_seen_timestamp_seconds`;
+  `MultiroomPSITimeout` alerts on `time() - <last_seen> > 2`. The threshold lives
+  in the rule, so it is tunable per site without redeploying the binary.
 
 - **Probe-induced loss is surfaced first.** `MultiroomKernelRxDrops` flags
   `kernel_rx_drops_total` (receive-buffer overflow on the probe — raise
   `net.core.rmem_max`). Rule this out before treating continuity errors as a
   network fault.
 
-- **`bitrate_bps` is a 1s gauge sample; prefer the counter.** The dashboard and
-  the `multiroom:bitrate_bps:rate1m` recording rule derive bitrate from
-  `received_bytes_total` over the scrape window, which is a truer average than
-  the single-second `multiroom_bitrate_bps` gauge.
+- **Bitrate is derived from the counter.** The dashboard and the
+  `multiroom:bitrate_bps:rate1m` recording rule compute bitrate as
+  `rate(multiroom_received_bytes_total[1m]) * 8` over the scrape window. The
+  exporter exposes the raw byte counter only — there is no in-process bitrate
+  gauge — so the averaging window is the consumer's choice.
 
 - **RTP series are RTP-only.** `rtp_*` metrics exist only when the stream is RTP;
   the rules compare the series directly, which naturally selects only RTP streams

@@ -101,7 +101,7 @@ func testReader() *Reader {
 	st := &tsparse.Stats{}
 	return &Reader{
 		stats:  st,
-		parser: tsparse.NewParser(st, time.Second),
+		parser: tsparse.NewParser(st),
 		log:    slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 }

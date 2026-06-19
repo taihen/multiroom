@@ -19,7 +19,6 @@ func TestLoadValid(t *testing.T) {
 	p := writeTemp(t, `
 listen: ":9886"
 stale_timeout: 5s
-table_timeout: 2s
 interface: eth0
 streams:
   - name: bbc_one

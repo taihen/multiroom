@@ -1,23 +1,17 @@
 package tsparse
 
-import (
-	"sync"
-	"time"
-)
+import "time"
 
 const nullPID = 0x1FFF
 
-// Parser holds per-stream parse state. The owning reader drives Feed and Tick
-// inline on one goroutine, so in normal operation they never overlap. The
-// table-tracking state (lastPAT/patSeen/pmtPIDs/lastPMT) is nonetheless guarded
-// by tablesMu because it is the only state both methods touch: this makes the
-// Parser safe by construction and lets `go test -race` catch any future change
-// that drives Tick from a separate goroutine. The per-packet hot path
-// (continuity, RTP, atomic counters) stays lock-free. Stats itself is atomic so
-// the collector reads concurrently.
+// Parser holds per-stream parse state. The owning reader drives Feed inline on
+// one goroutine — it is the sole writer of every field here — so the Parser
+// needs no internal locking. The collector reads concurrently, but only through
+// the atomic Stats fields Feed publishes into (counters, transport, and the
+// PSI-freshness timestamps), never these maps directly. The per-packet hot path
+// (continuity, RTP, atomic counters) is therefore lock-free by construction.
 type Parser struct {
-	stats        *Stats
-	tableTimeout time.Duration
+	stats *Stats
 
 	lastCC  map[uint16]uint8 // pid -> last continuity_counter seen with payload
 	ccInit  map[uint16]bool
@@ -31,24 +25,19 @@ type Parser struct {
 	prevTS     uint32
 	jitter     float64 // RFC 3550 interarrival jitter, seconds
 
-	// tablesMu guards the four fields below; taken only on PUSI packets (cold)
-	// and once per Tick, never on the per-packet hot path.
-	tablesMu sync.Mutex
-	lastPAT  time.Time
-	patSeen  bool
-	pmtPIDs  map[uint16]bool
-	lastPMT  map[uint16]time.Time
-
-	lastTickBytes uint64
-	lastTickTime  time.Time
+	// Table-tracking state, touched only on PUSI packets (cold path). pmtPIDs is
+	// the set advertised by the latest valid PAT; lastPMT is each tracked PMT's
+	// last-seen time. The oldest lastPMT is published to Stats so PromQL, not the
+	// exporter, decides staleness.
+	pmtPIDs map[uint16]bool
+	lastPMT map[uint16]time.Time
 }
 
 // ResetLink clears the link-layer parse baseline (per-PID continuity and RTP
-// sequence/jitter state) without touching the time-based machinery (bitrate
-// window, PAT/PMT freshness). A Reader calls it on every socket reconnect: the
-// new socket starts a fresh CC/RTP baseline, but the byte-delta and table
-// timeout windows must keep spanning the outage so Tick can keep producing
-// fresh telemetry while the link is down.
+// sequence/jitter state) without touching PSI freshness. A Reader calls it on
+// every socket reconnect: the new socket starts a fresh CC/RTP baseline, but the
+// PAT/PMT last-seen timestamps must keep spanning the outage so a stale stream
+// reads as stale (rather than resetting to "just seen") across the reconnect.
 func (p *Parser) ResetLink() {
 	clear(p.lastCC)
 	clear(p.ccInit)
@@ -59,15 +48,14 @@ func (p *Parser) ResetLink() {
 }
 
 // NewParser returns a parser writing into st.
-func NewParser(st *Stats, tableTimeout time.Duration) *Parser {
+func NewParser(st *Stats) *Parser {
 	return &Parser{
-		stats:        st,
-		tableTimeout: tableTimeout,
-		lastCC:       make(map[uint16]uint8),
-		ccInit:       make(map[uint16]bool),
-		dupSeen:      make(map[uint16]bool),
-		pmtPIDs:      make(map[uint16]bool),
-		lastPMT:      make(map[uint16]time.Time),
+		stats:   st,
+		lastCC:  make(map[uint16]uint8),
+		ccInit:  make(map[uint16]bool),
+		dupSeen: make(map[uint16]bool),
+		pmtPIDs: make(map[uint16]bool),
+		lastPMT: make(map[uint16]time.Time),
 	}
 }
 
@@ -178,25 +166,30 @@ func (p *Parser) checkContinuity(pid uint16, cc uint8, hasPayload bool, afc uint
 	}
 }
 
-// checkTables records PAT/PMT presence. PAT (PID 0) advertises every program's
+// checkTables records PAT/PMT freshness. PAT (PID 0) advertises every program's
 // PMT PID; PMT packets on those PIDs refresh their own last-seen time. Section
 // parsing is intentionally minimal — presence/freshness is what TR 101 290 P1
 // needs — but the PAT program loop follows the real PSI byte layout so it works
 // against broadcast tables, not just synthetic fixtures.
 //
+// The last-seen times are published to Stats as raw timestamps
+// (pat/pmt_last_seen_timestamp_seconds); the exporter does NOT decide staleness.
+// PromQL/alert rules compare against time(), so the timeout threshold lives in
+// the rules, not the binary, and a stale table reads identically whether the
+// stream is degraded or fully down.
+//
 // Every section is CRC_32-validated before its contents are trusted. The probe
 // exists to watch impaired streams, so corrupt PAT/PMT packets are expected;
-// without the check a single garbled PAT injects bogus PMT PIDs that then time
-// out forever (false ts_pmt_errors) and leak into the tracking maps. A failed
-// CRC increments ts_crc_errors_total (TR 101 290 CRC_error) and the section is
-// dropped. The PMT-PID set is rebuilt from each valid PAT, so a lineup change
-// (or a prior bad insert) prunes stale PIDs instead of accumulating them.
+// without the check a single garbled PAT injects bogus PMT PIDs that then read
+// stale forever and leak into the tracking maps. A failed CRC increments
+// ts_crc_errors_total (TR 101 290 CRC_error) and the section is dropped. The
+// PMT-PID set is rebuilt from each valid PAT, so a lineup change (or a prior bad
+// insert) prunes stale PIDs instead of accumulating them.
 //
 // Assumes a single-section PAT/PMT carried within one TS packet (the SPTS/IPTV
 // norm); a multi-packet section cannot be CRC-validated here and is skipped
 // rather than trusted. PMT detection depends on a well-formed PAT advertising
 // the PMT PID; PMT sections on PIDs not listed in the PAT are not tracked.
-// PAT/PMT timeout latency is bounded by tableTimeout, not the repetition rate.
 func (p *Parser) checkTables(now time.Time, pid uint16, pkt []byte) {
 	pusi := pkt[1]&0x40 != 0
 	if !pusi {
@@ -208,9 +201,6 @@ func (p *Parser) checkTables(now time.Time, pid uint16, pkt []byte) {
 		return
 	}
 	tableID := pkt[tidIdx]
-
-	p.tablesMu.Lock()
-	defer p.tablesMu.Unlock()
 
 	// Only PAT (PID 0, table 0x00) and PMT (an advertised PID, table 0x02) are
 	// sections we track. Any other PUSI packet — e.g. a PES start on a video PID,
@@ -235,8 +225,7 @@ func (p *Parser) checkTables(now time.Time, pid uint16, pkt []byte) {
 	}
 
 	if isPAT {
-		p.lastPAT = now
-		p.patSeen = true
+		p.stats.SetPATLastSeen(now.UnixNano())
 		// Program entries are 4 bytes each from +8, ending before the 4-byte
 		// CRC_32: program_number (2B) + program_map_PID (13 bits in the low part
 		// of the next 2B). Rebuild the tracked set from this authoritative PAT.
@@ -257,43 +246,29 @@ func (p *Parser) checkTables(now time.Time, pid uint16, pkt []byte) {
 		}
 		for id := range p.lastPMT {
 			if !next[id] {
-				delete(p.lastPMT, id) // no longer advertised: stop timing it out
+				delete(p.lastPMT, id) // no longer advertised: stop tracking it
 			}
 		}
 		p.pmtPIDs = next
+		p.publishOldestPMT()
 		return
 	}
 	p.lastPMT[pid] = now // isPMT: refresh freshness
+	p.publishOldestPMT()
 }
 
-// Tick is called on a fixed cadence (≈1s). It flags PAT/PMT timeouts and
-// computes the bitrate gauge from the byte delta since the previous tick.
-func (p *Parser) Tick(now time.Time) {
-	p.tablesMu.Lock()
-	if p.patSeen && now.Sub(p.lastPAT) > p.tableTimeout {
-		p.stats.PATErrors.Add(1)
-		p.lastPAT = now // re-arm so we count one error per timeout window
-	}
-	for pid, seen := range p.lastPMT {
-		if now.Sub(seen) > p.tableTimeout {
-			p.stats.PMTErrors.Add(1)
-			p.lastPMT[pid] = now
+// publishOldestPMT stores the least-recently-seen tracked PMT's timestamp into
+// Stats. The oldest is what a staleness check cares about: if the stalest PMT is
+// fresh, all of them are. With no PMT tracked the timestamp is cleared to 0
+// ("never seen"), so a stream advertising no programs does not read as stale.
+func (p *Parser) publishOldestPMT() {
+	var oldest int64
+	for _, t := range p.lastPMT {
+		if n := t.UnixNano(); oldest == 0 || n < oldest {
+			oldest = n
 		}
 	}
-	p.tablesMu.Unlock()
-
-	if !p.lastTickTime.IsZero() {
-		elapsed := now.Sub(p.lastTickTime).Seconds()
-		if elapsed > 0 {
-			bytes := p.stats.Bytes.Load()
-			delta := bytes - p.lastTickBytes
-			p.stats.SetBitrateBPS(uint64(float64(delta) * 8 / elapsed))
-			p.lastTickBytes = bytes
-		}
-	} else {
-		p.lastTickBytes = p.stats.Bytes.Load()
-	}
-	p.lastTickTime = now
+	p.stats.SetPMTLastSeen(oldest)
 }
 
 const rtpClockHz = 90000 // MPEG-2 TS over RTP uses a 90 kHz clock

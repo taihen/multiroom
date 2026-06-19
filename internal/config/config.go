@@ -24,7 +24,6 @@ type Config struct {
 	Listen       string        `yaml:"listen"`
 	Interface    string        `yaml:"interface"`
 	StaleTimeout time.Duration `yaml:"stale_timeout"`
-	TableTimeout time.Duration `yaml:"table_timeout"`
 	RejoinAfter  time.Duration `yaml:"rejoin_after"` // re-dial (fresh IGMP join) after this much datagram silence
 	Streams      []Stream      `yaml:"streams"`
 }
@@ -40,7 +39,6 @@ func (c *Config) UnmarshalYAML(value *yaml.Node) error {
 		Listen       string   `yaml:"listen"`
 		Interface    string   `yaml:"interface"`
 		StaleTimeout string   `yaml:"stale_timeout"`
-		TableTimeout string   `yaml:"table_timeout"`
 		RejoinAfter  string   `yaml:"rejoin_after"`
 		Streams      []Stream `yaml:"streams"`
 	}
@@ -52,10 +50,6 @@ func (c *Config) UnmarshalYAML(value *yaml.Node) error {
 	if err != nil {
 		return fmt.Errorf("stale_timeout: %w", err)
 	}
-	table, err := parseDuration(shadow.TableTimeout)
-	if err != nil {
-		return fmt.Errorf("table_timeout: %w", err)
-	}
 	rejoin, err := parseDuration(shadow.RejoinAfter)
 	if err != nil {
 		return fmt.Errorf("rejoin_after: %w", err)
@@ -64,7 +58,6 @@ func (c *Config) UnmarshalYAML(value *yaml.Node) error {
 	c.Listen = shadow.Listen
 	c.Interface = shadow.Interface
 	c.StaleTimeout = stale
-	c.TableTimeout = table
 	c.RejoinAfter = rejoin
 	c.Streams = shadow.Streams
 	return nil
@@ -101,9 +94,6 @@ func (c *Config) applyDefaults() {
 	}
 	if c.StaleTimeout == 0 {
 		c.StaleTimeout = 5 * time.Second
-	}
-	if c.TableTimeout == 0 {
-		c.TableTimeout = 2 * time.Second
 	}
 	if c.RejoinAfter == 0 {
 		// A stream silent this long has almost certainly lost its switch-side

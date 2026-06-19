@@ -13,9 +13,9 @@ signals.
 
 ## What it measures
 
-- **Liveness** — is the stream flowing? (`stream_up`, last-packet time, bitrate)
+- **Liveness** — is the stream flowing? (`stream_up`, last-packet time, byte counter)
 - **Transport integrity** — TS sync loss, continuity-counter errors, scrambling
-- **Program structure** — PAT / PMT presence and timeout
+- **Program structure** — PAT / PMT freshness (last-seen timestamps)
 - **Packet loss (RTP)** — loss, reorder, and RFC 3550 interarrival jitter
 - **Self-diagnostics** — kernel receive-buffer drops, multicast join failures
 
@@ -34,13 +34,12 @@ All series carry the labels `name` (the configured stream id) and `channel`
 | `multiroom_last_packet_timestamp_seconds` | gauge | Unix time of the last datagram |
 | `multiroom_received_bytes_total` | counter | Bytes received |
 | `multiroom_received_datagrams_total` | counter | UDP datagrams received |
-| `multiroom_bitrate_bps` | gauge | Bitrate over the last 1s window, bits/sec |
 | `multiroom_transport_info{type}` | gauge | Always 1; `type` is `udp` or `rtp` |
 | `multiroom_ts_packets_total` | counter | 188-byte TS packets parsed |
 | `multiroom_ts_sync_loss_total` | counter | TS sync-byte alignment losses |
 | `multiroom_ts_continuity_errors_total` | counter | Continuity-counter errors (aggregated over all PIDs) |
-| `multiroom_ts_pat_errors_total` | counter | PAT missing/timeout (TR 101 290) |
-| `multiroom_ts_pmt_errors_total` | counter | PMT missing/timeout (TR 101 290) |
+| `multiroom_ts_pat_last_seen_timestamp_seconds` | gauge | Unix time a CRC-valid PAT was last seen; alert on `time() - this` (TR 101 290) |
+| `multiroom_ts_pmt_last_seen_timestamp_seconds` | gauge | Unix time the oldest tracked PMT was last seen; alert on `time() - this` (TR 101 290) |
 | `multiroom_ts_crc_errors_total` | counter | PSI section CRC_32 failures (TR 101 290) |
 | `multiroom_ts_scrambled` | gauge | 1 if scrambled TS packets were observed |
 | `multiroom_rtp_packets_lost_total` | counter | RTP sequence gaps (RTP streams only) |
@@ -54,6 +53,13 @@ All series carry the labels `name` (the configured stream id) and `channel`
 
 Standard `go_*` and `process_*` runtime metrics are also exported.
 
+Rates and timeouts are derived in PromQL, not the exporter: bitrate is
+`rate(multiroom_received_bytes_total[1m]) * 8` and PAT/PMT staleness is
+`time() - multiroom_ts_pat_last_seen_timestamp_seconds`. This keeps the
+threshold in your alert rules (tunable per site) rather than compiled into the
+binary, and avoids a fixed-cadence in-process sampler. The shipped
+[mixin](mixin/) encodes both.
+
 ## Configuration
 
 YAML, hot-reloaded on change (and on `SIGHUP`). Example:
@@ -62,7 +68,6 @@ YAML, hot-reloaded on change (and on `SIGHUP`). Example:
 listen: ":9886"
 interface: eth0          # NIC plugged into the customer multicast port
 stale_timeout: 5s        # no datagram within this window => stream_up=0
-table_timeout: 2s        # PAT/PMT not refreshed within this => pat/pmt error
 rejoin_after: 30s        # silence this long => tear down socket and re-issue the IGMP join
 
 streams:
@@ -116,9 +121,10 @@ Point a config entry at `239.100.0.1:5000` on the right interface, then:
 curl -s localhost:9886/metrics | grep multiroom_
 ```
 
-You should see `multiroom_stream_up 1`, `multiroom_ts_packets_total` rising, a
-non-zero `multiroom_bitrate_bps`, and `multiroom_ts_continuity_errors_total 0`
-on a clean local stream.
+You should see `multiroom_stream_up 1`, `multiroom_ts_packets_total` and
+`multiroom_received_bytes_total` rising, a recent
+`multiroom_ts_pat_last_seen_timestamp_seconds`, and
+`multiroom_ts_continuity_errors_total 0` on a clean local stream.
 
 ## Scraping
 
@@ -132,8 +138,8 @@ dumb pull target either way.
 
 The exporter ships raw TR 101 290 / RTP primitives; turning them into pages and
 graphs is the consumer's job, and the metric semantics are subtle (counters
-reset on reconfig, PAT/PMT errors fire once per `table_timeout` window, dead vs
-flapping membership are different signals). [`mixin/`](mixin/) ships an
+reset on reconfig, PAT/PMT staleness is derived from last-seen timestamps, dead
+vs flapping membership are different signals). [`mixin/`](mixin/) ships an
 opinionated, `promtool`-tested rule set and a Grafana dashboard that encode all
 of this, so a fleet alerts identically instead of each site re-deriving it. See
 [`mixin/README.md`](mixin/README.md).
@@ -158,8 +164,9 @@ golangci-lint on every PR; tagged releases build the `.deb` via goreleaser.
   stream restarts just that reader on the new socket; its counters reset, all
   other streams keep running.
 - **PMT detection depends on a well-formed PAT.** PMT sections on PIDs the PAT
-  never advertises are not tracked; timeout latency is bounded by `table_timeout`.
-  PAT/PMT sections are CRC_32-validated before use: a corrupt section is dropped
+  never advertises are not tracked; staleness latency is bounded by the alert
+  rule's threshold against the published last-seen timestamp, not the repetition
+  rate. PAT/PMT sections are CRC_32-validated before use: a corrupt section is dropped
   and counted in `ts_crc_errors_total` rather than poisoning PMT tracking, and
   the tracked PMT-PID set is rebuilt from each valid PAT so lineup changes prune
   stale entries. Only single-packet sections (the SPTS/IPTV norm) are validated;

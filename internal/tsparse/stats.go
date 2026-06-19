@@ -11,8 +11,6 @@ type Stats struct {
 	TSPackets        atomic.Uint64
 	SyncLoss         atomic.Uint64
 	ContinuityErrors atomic.Uint64
-	PATErrors        atomic.Uint64
-	PMTErrors        atomic.Uint64
 	CRCErrors        atomic.Uint64
 	JoinErrors       atomic.Uint64
 	Rejoins          atomic.Uint64
@@ -23,8 +21,16 @@ type Stats struct {
 	scrambled          atomic.Bool
 	transport          atomic.Int32
 	lastPacketUnixNano atomic.Int64
-	bitrateBPS         atomic.Uint64
 	rtpJitterNanos     atomic.Uint64 // jitter expressed in nanoseconds
+
+	// PSI freshness, exposed as raw timestamps. The exporter no longer derives
+	// PAT/PMT *timeouts* itself (that was a fixed-cadence background counter):
+	// it publishes when each table was last seen valid and lets PromQL decide
+	// staleness, so the timeout threshold lives in alert rules, not the binary.
+	// 0 means "never seen". patLastSeen is the last CRC-valid PAT; pmtLastSeen
+	// is the OLDEST tracked PMT (the value a timeout check cares about).
+	patLastSeenUnixNano atomic.Int64
+	pmtLastSeenUnixNano atomic.Int64
 }
 
 // SetScrambled records whether scrambled packets were seen.
@@ -36,54 +42,56 @@ func (s *Stats) SetTransport(t Transport) { s.transport.Store(int32(t)) }
 // SetLastPacketUnixNano records the arrival time of the last datagram.
 func (s *Stats) SetLastPacketUnixNano(n int64) { s.lastPacketUnixNano.Store(n) }
 
-// SetBitrateBPS records the most recent bitrate sample.
-func (s *Stats) SetBitrateBPS(v uint64) { s.bitrateBPS.Store(v) }
-
 // SetRTPJitterNanos records the most recent RFC 3550 jitter sample (ns).
 func (s *Stats) SetRTPJitterNanos(v uint64) { s.rtpJitterNanos.Store(v) }
 
+// SetPATLastSeen records when a CRC-valid PAT was last observed (Unix nanos).
+func (s *Stats) SetPATLastSeen(n int64) { s.patLastSeenUnixNano.Store(n) }
+
+// SetPMTLastSeen records the oldest tracked PMT's last-seen time (Unix nanos),
+// i.e. the freshness of the least-recently-refreshed program map. 0 clears it.
+func (s *Stats) SetPMTLastSeen(n int64) { s.pmtLastSeenUnixNano.Store(n) }
+
 // Snapshot is a consistent-enough point-in-time copy for one scrape.
 type Snapshot struct {
-	Datagrams          uint64
-	Bytes              uint64
-	TSPackets          uint64
-	SyncLoss           uint64
-	ContinuityErrors   uint64
-	PATErrors          uint64
-	PMTErrors          uint64
-	CRCErrors          uint64
-	JoinErrors         uint64
-	Rejoins            uint64
-	KernelRxDrops      uint64
-	RTPLost            uint64
-	RTPReorder         uint64
-	Scrambled          bool
-	Transport          Transport
-	LastPacketUnixNano int64
-	BitrateBPS         uint64
-	RTPJitterNanos     uint64
+	Datagrams           uint64
+	Bytes               uint64
+	TSPackets           uint64
+	SyncLoss            uint64
+	ContinuityErrors    uint64
+	CRCErrors           uint64
+	JoinErrors          uint64
+	Rejoins             uint64
+	KernelRxDrops       uint64
+	RTPLost             uint64
+	RTPReorder          uint64
+	Scrambled           bool
+	Transport           Transport
+	LastPacketUnixNano  int64
+	RTPJitterNanos      uint64
+	PATLastSeenUnixNano int64
+	PMTLastSeenUnixNano int64
 }
 
 // Snapshot reads all fields atomically.
 func (s *Stats) Snapshot() Snapshot {
 	return Snapshot{
-		Datagrams:          s.Datagrams.Load(),
-		Bytes:              s.Bytes.Load(),
-		TSPackets:          s.TSPackets.Load(),
-		SyncLoss:           s.SyncLoss.Load(),
-		ContinuityErrors:   s.ContinuityErrors.Load(),
-		PATErrors:          s.PATErrors.Load(),
-		PMTErrors:          s.PMTErrors.Load(),
-		CRCErrors:          s.CRCErrors.Load(),
-		JoinErrors:         s.JoinErrors.Load(),
-		Rejoins:            s.Rejoins.Load(),
-		KernelRxDrops:      s.KernelRxDrops.Load(),
-		RTPLost:            s.RTPLost.Load(),
-		RTPReorder:         s.RTPReorder.Load(),
-		Scrambled:          s.scrambled.Load(),
-		Transport:          Transport(s.transport.Load()),
-		LastPacketUnixNano: s.lastPacketUnixNano.Load(),
-		BitrateBPS:         s.bitrateBPS.Load(),
-		RTPJitterNanos:     s.rtpJitterNanos.Load(),
+		Datagrams:           s.Datagrams.Load(),
+		Bytes:               s.Bytes.Load(),
+		TSPackets:           s.TSPackets.Load(),
+		SyncLoss:            s.SyncLoss.Load(),
+		ContinuityErrors:    s.ContinuityErrors.Load(),
+		CRCErrors:           s.CRCErrors.Load(),
+		JoinErrors:          s.JoinErrors.Load(),
+		Rejoins:             s.Rejoins.Load(),
+		KernelRxDrops:       s.KernelRxDrops.Load(),
+		RTPLost:             s.RTPLost.Load(),
+		RTPReorder:          s.RTPReorder.Load(),
+		Scrambled:           s.scrambled.Load(),
+		Transport:           Transport(s.transport.Load()),
+		LastPacketUnixNano:  s.lastPacketUnixNano.Load(),
+		RTPJitterNanos:      s.rtpJitterNanos.Load(),
+		PATLastSeenUnixNano: s.patLastSeenUnixNano.Load(),
+		PMTLastSeenUnixNano: s.pmtLastSeenUnixNano.Load(),
 	}
 }

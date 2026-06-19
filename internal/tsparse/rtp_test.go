@@ -7,7 +7,7 @@ import (
 
 func TestRTPLoss(t *testing.T) {
 	st := &Stats{}
-	p := NewParser(st, 2*time.Second)
+	p := NewParser(st)
 	now := time.Unix(1_700_000_000, 0)
 	p.Feed(now, rtpDatagram(100, 0, tsPacket(256, true, 0)))
 	p.Feed(now, rtpDatagram(103, 0, tsPacket(256, true, 1))) // lost 101,102
@@ -18,7 +18,7 @@ func TestRTPLoss(t *testing.T) {
 
 func TestRTPReorder(t *testing.T) {
 	st := &Stats{}
-	p := NewParser(st, 2*time.Second)
+	p := NewParser(st)
 	now := time.Unix(1_700_000_000, 0)
 	p.Feed(now, rtpDatagram(100, 0, tsPacket(256, true, 0)))
 	p.Feed(now, rtpDatagram(101, 0, tsPacket(256, true, 1)))
@@ -34,7 +34,7 @@ func TestRTPReorder(t *testing.T) {
 
 func TestRTPSequenceResetNoFalseLoss(t *testing.T) {
 	st := &Stats{}
-	p := NewParser(st, 2*time.Second)
+	p := NewParser(st)
 	now := time.Unix(1_700_000_000, 0)
 	// healthy at high seq, then encoder restarts to a low seq (big backward jump)
 	p.Feed(now, rtpDatagram(40000, 0, tsPacket(256, true, 0)))
@@ -52,7 +52,7 @@ func TestRTPSequenceResetNoFalseLoss(t *testing.T) {
 
 func TestRTPLargeForwardJumpIsReset(t *testing.T) {
 	st := &Stats{}
-	p := NewParser(st, 2*time.Second)
+	p := NewParser(st)
 	now := time.Unix(1_700_000_000, 0)
 	p.Feed(now, rtpDatagram(100, 0, tsPacket(256, true, 0)))
 	p.Feed(now, rtpDatagram(50000, 0, tsPacket(256, true, 1))) // +49900, beyond dropout => reset, not 49899 lost
@@ -63,7 +63,7 @@ func TestRTPLargeForwardJumpIsReset(t *testing.T) {
 
 func TestRTPJitterPositive(t *testing.T) {
 	st := &Stats{}
-	p := NewParser(st, 2*time.Second)
+	p := NewParser(st)
 	base := time.Unix(1_700_000_000, 0)
 	// RTP 90kHz clock: 90000 ticks == 1s of media. Arrivals are irregular.
 	p.Feed(base, rtpDatagram(1, 0, tsPacket(256, true, 0)))

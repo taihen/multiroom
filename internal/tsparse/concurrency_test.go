@@ -6,13 +6,14 @@ import (
 	"time"
 )
 
-// TestParserFeedTickNoRace exercises Feed and Tick from two goroutines, which
-// is how the real reader wiring drives a Parser. Both methods touch the
-// non-atomic lastPMT map and lastPAT/patSeen fields, so this must run clean
-// under `go test -race`. Run with -race to make a regression visible.
-func TestParserFeedTickNoRace(t *testing.T) {
+// TestParserFeedSnapshotNoRace mirrors the real wiring: one goroutine drives
+// Feed (the sole writer of all parser state) while another reads via
+// Stats.Snapshot, exactly as the collector scrapes concurrently. The parser's
+// maps are touched only by Feed; the collector sees them only through the atomic
+// Stats fields. This must run clean under `go test -race`.
+func TestParserFeedSnapshotNoRace(t *testing.T) {
 	st := &Stats{}
-	p := NewParser(st, time.Second)
+	p := NewParser(st)
 	now := time.Unix(1_700_000_000, 0)
 	pat := udpDatagram(patPacket(0x0100))
 	pmt := udpDatagram(pmtPacket(0x0100))
@@ -31,8 +32,8 @@ func TestParserFeedTickNoRace(t *testing.T) {
 	}()
 	go func() {
 		defer wg.Done()
-		for i := range iters {
-			p.Tick(now.Add(time.Duration(i) * time.Millisecond))
+		for range iters {
+			_ = st.Snapshot()
 		}
 	}()
 

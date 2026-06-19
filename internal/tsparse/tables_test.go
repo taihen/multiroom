@@ -59,72 +59,45 @@ func pmtPacket(pmtPID uint16) []byte {
 	return p
 }
 
-func TestTablesSeenNoError(t *testing.T) {
+func TestTablesSeenSetsFreshness(t *testing.T) {
 	st := &Stats{}
-	p := NewParser(st, 2*time.Second)
+	p := NewParser(st)
 	now := time.Unix(1_700_000_000, 0)
 	p.Feed(now, udpDatagram(patPacket(0x0100)))
 	p.Feed(now, udpDatagram(pmtPacket(0x0100)))
-	p.Tick(now.Add(time.Second)) // within timeout
 	snap := st.Snapshot()
-	if snap.PATErrors != 0 || snap.PMTErrors != 0 {
-		t.Errorf("errors = PAT %d PMT %d, want 0/0", snap.PATErrors, snap.PMTErrors)
+	if snap.PATLastSeenUnixNano != now.UnixNano() {
+		t.Errorf("PATLastSeen = %d, want %d", snap.PATLastSeenUnixNano, now.UnixNano())
+	}
+	if snap.PMTLastSeenUnixNano != now.UnixNano() {
+		t.Errorf("PMTLastSeen = %d, want %d", snap.PMTLastSeenUnixNano, now.UnixNano())
 	}
 }
 
-func TestPATTimeout(t *testing.T) {
-	st := &Stats{}
-	p := NewParser(st, 2*time.Second)
-	now := time.Unix(1_700_000_000, 0)
-	p.Feed(now, udpDatagram(patPacket(0x0100)))
-	p.Tick(now.Add(3 * time.Second)) // PAT not refreshed within 2s
-	if st.Snapshot().PATErrors == 0 {
-		t.Error("expected PATErrors > 0 after table_timeout")
-	}
-}
-
-func TestPMTTimeout(t *testing.T) {
-	st := &Stats{}
-	p := NewParser(st, 2*time.Second)
-	now := time.Unix(1_700_000_000, 0)
-	p.Feed(now, udpDatagram(patPacket(0x0100)))
-	p.Feed(now, udpDatagram(pmtPacket(0x0100)))
-	// keep PAT fresh, let PMT go stale
-	p.Feed(now.Add(time.Second), udpDatagram(patPacket(0x0100)))
-	p.Tick(now.Add(3 * time.Second))
-	if st.Snapshot().PMTErrors == 0 {
-		t.Error("expected PMTErrors > 0 after PMT timeout")
-	}
-}
-
-// TestPATProgramNumberNotMistakenForPMTPID guards the regression this commit
-// fixes: program_number (entry bytes +0..+1) must NOT be read as the PMT PID.
-// program_number=1, real PMT PID=0x0100. With both PAT and PMT kept fresh across
-// the timeout window, a correct parser reports zero errors. A parser that reads
-// the PMT PID from program_number's offset registers 0x0001 instead, never sees
-// the real PMT on 0x0100 refresh, and times it out — which this test would catch.
+// TestPATProgramNumberNotMistakenForPMTPID guards a regression: program_number
+// (entry bytes +0..+1) must NOT be read as the PMT PID. program_number=1, real
+// PMT PID=0x0100. A correct parser advances PMTLastSeen when 0x0100 refreshes; a
+// parser that reads the PMT PID from program_number's offset would track 0x0001
+// instead, never see 0x0100 refresh, and leave PMTLastSeen at the seed time.
 func TestPATProgramNumberNotMistakenForPMTPID(t *testing.T) {
 	st := &Stats{}
-	p := NewParser(st, 2*time.Second)
+	p := NewParser(st)
 	now := time.Unix(1_700_000_000, 0)
-	// Keep PAT and the real PMT (0x0100) fresh past the 2s timeout.
-	for _, dt := range []time.Duration{0, time.Second, 2 * time.Second, 3 * time.Second} {
-		p.Feed(now.Add(dt), udpDatagram(patPacket(0x0100)))
-		p.Feed(now.Add(dt), udpDatagram(pmtPacket(0x0100)))
-	}
-	p.Tick(now.Add(3 * time.Second))
-	if snap := st.Snapshot(); snap.PMTErrors != 0 {
-		t.Errorf("PMTErrors = %d, want 0 (PMT PID read from program_number offset?)", snap.PMTErrors)
+	p.Feed(now, udpDatagram(patPacket(0x0100)))
+	refresh := now.Add(time.Second)
+	p.Feed(refresh, udpDatagram(pmtPacket(0x0100)))
+	if got := st.Snapshot().PMTLastSeenUnixNano; got != refresh.UnixNano() {
+		t.Errorf("PMTLastSeen = %d, want %d (PMT PID read from program_number offset?)", got, refresh.UnixNano())
 	}
 }
 
 // TestCorruptPATRejected guards the core fix: a PAT whose CRC_32 is wrong must
 // be dropped, not trusted. A garbled PAT must not register a PMT PID (which
-// would then time out forever as a false ts_pmt_error), and must instead count
-// one ts_crc_error.
+// would then read stale forever) and must instead count one ts_crc_error, while
+// PAT/PMT freshness stays unset (never seen).
 func TestCorruptPATRejected(t *testing.T) {
 	st := &Stats{}
-	p := NewParser(st, 2*time.Second)
+	p := NewParser(st)
 	now := time.Unix(1_700_000_000, 0)
 
 	pat := patPacket(0x0100)
@@ -133,26 +106,26 @@ func TestCorruptPATRejected(t *testing.T) {
 	pat[13] ^= 0xFF
 
 	p.Feed(now, udpDatagram(pat))
-	p.Tick(now.Add(3 * time.Second)) // well past table_timeout
 
 	snap := st.Snapshot()
 	if snap.CRCErrors != 1 {
 		t.Errorf("CRCErrors = %d, want 1", snap.CRCErrors)
 	}
-	if snap.PMTErrors != 0 {
-		t.Errorf("PMTErrors = %d, want 0 (corrupt PAT must not register a PMT PID)", snap.PMTErrors)
+	if snap.PMTLastSeenUnixNano != 0 {
+		t.Errorf("PMTLastSeen = %d, want 0 (corrupt PAT must not register a PMT PID)", snap.PMTLastSeenUnixNano)
 	}
-	if snap.PATErrors != 0 {
-		t.Errorf("PATErrors = %d, want 0 (corrupt PAT was never accepted, so patSeen stays false)", snap.PATErrors)
+	if snap.PATLastSeenUnixNano != 0 {
+		t.Errorf("PATLastSeen = %d, want 0 (corrupt PAT was never accepted)", snap.PATLastSeenUnixNano)
 	}
 }
 
 // TestLineupChangePrunesStalePMT verifies the PMT-PID set is rebuilt from each
 // valid PAT: once a program is dropped from the PAT, its old PMT PID must stop
-// being timed out instead of producing false ts_pmt_errors forever.
+// being tracked — otherwise its frozen last-seen time would drag the published
+// "oldest PMT" timestamp down and read stale forever.
 func TestLineupChangePrunesStalePMT(t *testing.T) {
 	st := &Stats{}
-	p := NewParser(st, 2*time.Second)
+	p := NewParser(st)
 	now := time.Unix(1_700_000_000, 0)
 
 	// Initial lineup advertises and refreshes PMT 0x0100.
@@ -160,30 +133,31 @@ func TestLineupChangePrunesStalePMT(t *testing.T) {
 	p.Feed(now, udpDatagram(pmtPacket(0x0100)))
 
 	// Lineup changes: PAT now advertises only 0x0200, which is kept fresh.
+	last := now.Add(4 * time.Second)
 	for _, dt := range []time.Duration{time.Second, 2 * time.Second, 3 * time.Second, 4 * time.Second} {
 		p.Feed(now.Add(dt), udpDatagram(patPacket(0x0200)))
 		p.Feed(now.Add(dt), udpDatagram(pmtPacket(0x0200)))
 	}
-	p.Tick(now.Add(4 * time.Second))
 
-	if snap := st.Snapshot(); snap.PMTErrors != 0 {
-		t.Errorf("PMTErrors = %d, want 0 (dropped PMT 0x0100 must be pruned, not timed out forever)", snap.PMTErrors)
+	// Oldest tracked PMT is now 0x0200 at its latest refresh; 0x0100 must be
+	// pruned, not left dragging the oldest back toward `now`.
+	if got := st.Snapshot().PMTLastSeenUnixNano; got != last.UnixNano() {
+		t.Errorf("PMTLastSeen = %d, want %d (dropped PMT 0x0100 must be pruned)", got, last.UnixNano())
 	}
 }
 
-// TestPATMultiProgramTracksEveryPMT verifies an MPTS PAT registers all PMT PIDs,
-// not just the first program entry.
-func TestPATMultiProgramTracksEveryPMT(t *testing.T) {
+// TestPMTLastSeenReportsOldest verifies an MPTS PAT registers all PMT PIDs and
+// the published freshness is the OLDEST tracked PMT: refreshing only one program
+// must NOT advance the timestamp past the stalest one.
+func TestPMTLastSeenReportsOldest(t *testing.T) {
 	st := &Stats{}
-	p := NewParser(st, 2*time.Second)
+	p := NewParser(st)
 	now := time.Unix(1_700_000_000, 0)
 	pat := patPacketPrograms(map[uint16]uint16{1: 0x0100, 2: 0x0200})
-	p.Feed(now, udpDatagram(pat))
-	// refresh only the first PMT; the second must time out.
-	p.Feed(now.Add(time.Second), udpDatagram(pat))
+	p.Feed(now, udpDatagram(pat)) // seeds both 0x0100 and 0x0200 at `now`
+	// refresh only the first PMT; 0x0200 stays at the seed time `now`.
 	p.Feed(now.Add(time.Second), udpDatagram(pmtPacket(0x0100)))
-	p.Tick(now.Add(3 * time.Second))
-	if snap := st.Snapshot(); snap.PMTErrors == 0 {
-		t.Error("expected PMTErrors > 0: second program PMT (0x0200) never refreshed")
+	if got := st.Snapshot().PMTLastSeenUnixNano; got != now.UnixNano() {
+		t.Errorf("PMTLastSeen = %d, want %d (oldest PMT 0x0200 still at seed time)", got, now.UnixNano())
 	}
 }

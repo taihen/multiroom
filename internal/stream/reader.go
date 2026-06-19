@@ -32,9 +32,10 @@ const (
 )
 
 // Reader owns one stream's socket and parser. The parser is long-lived: it
-// survives socket reconnects so its time-based metrics (bitrate, PAT/PMT
-// freshness) keep advancing while the read loop is in backoff. Only the
-// link-layer baseline is reset per reconnect, via parser.ResetLink.
+// survives socket reconnects so its PSI freshness timestamps keep spanning the
+// gap while the read loop is in backoff (a stale stream stays stale across a
+// reconnect). Only the link-layer baseline is reset per reconnect, via
+// parser.ResetLink.
 type Reader struct {
 	cfg         config.Stream
 	stats       *tsparse.Stats
@@ -45,12 +46,12 @@ type Reader struct {
 }
 
 // NewReader constructs a reader; Stats is exposed for the collector.
-func NewReader(cfg config.Stream, iface string, table, rejoinAfter time.Duration, log *slog.Logger) *Reader {
+func NewReader(cfg config.Stream, iface string, rejoinAfter time.Duration, log *slog.Logger) *Reader {
 	st := &tsparse.Stats{}
 	return &Reader{
 		cfg:         cfg,
 		stats:       st,
-		parser:      tsparse.NewParser(st, table),
+		parser:      tsparse.NewParser(st),
 		iface:       iface,
 		rejoinAfter: rejoinAfter,
 		log:         log,
@@ -65,10 +66,6 @@ var errSilentRejoin = errors.New("silence timeout: forcing multicast re-join")
 
 // Stats returns the live stats pointer.
 func (r *Reader) Stats() *tsparse.Stats { return r.stats }
-
-// Parser returns the long-lived parser so the supervisor's central ticker can
-// drive Tick independently of this reader's socket state.
-func (r *Reader) Parser() *tsparse.Parser { return r.parser }
 
 // packetSource abstracts the multicast socket so pump can be driven by a fake in
 // tests on any platform. The production impl (ipv4Source, linux-only) wraps an

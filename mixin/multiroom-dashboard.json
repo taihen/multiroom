@@ -197,28 +197,28 @@
       ]
     },
     {
-      "title": "PAT / PMT / CRC errors",
+      "title": "PSI freshness (PAT/PMT age) & CRC errors",
       "type": "timeseries",
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "gridPos": { "h": 8, "w": 8, "x": 8, "y": 12 },
-      "fieldConfig": { "defaults": { "unit": "errps", "custom": { "fillOpacity": 10 } } },
+      "fieldConfig": { "defaults": { "unit": "s", "custom": { "fillOpacity": 10 } } },
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "rate(multiroom_ts_pat_errors_total{name=~\"$name\"}[5m])",
-          "legendFormat": "PAT {{channel}}",
+          "expr": "time() - multiroom_ts_pat_last_seen_timestamp_seconds{name=~\"$name\"}",
+          "legendFormat": "PAT age {{channel}}",
           "refId": "A"
         },
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "rate(multiroom_ts_pmt_errors_total{name=~\"$name\"}[5m])",
-          "legendFormat": "PMT {{channel}}",
+          "expr": "time() - multiroom_ts_pmt_last_seen_timestamp_seconds{name=~\"$name\"}",
+          "legendFormat": "PMT age {{channel}}",
           "refId": "B"
         },
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
           "expr": "rate(multiroom_ts_crc_errors_total{name=~\"$name\"}[5m])",
-          "legendFormat": "CRC {{channel}}",
+          "legendFormat": "CRC/s {{channel}}",
           "refId": "C"
         }
       ]

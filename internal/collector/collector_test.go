@@ -19,6 +19,7 @@ func TestCollectorExposesMetrics(t *testing.T) {
 	st.SetTransport(tsparse.TransportRTP)
 	now := time.Unix(1_700_000_000, 0)
 	st.SetLastPacketUnixNano(now.UnixNano())
+	st.SetPATLastSeen(now.UnixNano())
 
 	src := StaticSource{
 		{Name: "bbc_one", Group: "239.1.1.1", Label: "BBC One", Stats: st},
@@ -29,7 +30,8 @@ func TestCollectorExposesMetrics(t *testing.T) {
 	reg.MustRegister(c)
 
 	out, err := testutil.CollectAndFormat(c, expfmt.TypeTextPlain,
-		"multiroom_ts_continuity_errors_total", "multiroom_stream_up")
+		"multiroom_ts_continuity_errors_total", "multiroom_stream_up",
+		"multiroom_ts_pat_last_seen_timestamp_seconds")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,6 +41,25 @@ func TestCollectorExposesMetrics(t *testing.T) {
 	}
 	if !strings.Contains(got, `multiroom_stream_up{channel="BBC One",name="bbc_one"} 1`) {
 		t.Errorf("stream should be up (fresh packet):\n%s", got)
+	}
+	if !strings.Contains(got, `multiroom_ts_pat_last_seen_timestamp_seconds{channel="BBC One",name="bbc_one"} 1.7e+09`) {
+		t.Errorf("missing PAT last-seen freshness gauge:\n%s", got)
+	}
+}
+
+func TestCollectorOmitsUnseenPSIFreshness(t *testing.T) {
+	st := &tsparse.Stats{}
+	now := time.Unix(1_700_000_000, 0)
+	st.SetLastPacketUnixNano(now.UnixNano()) // datagrams flowing, but no PAT yet
+	src := StaticSource{{Name: "x", Group: "239.1.1.9", Stats: st}}
+	c := New(src, 5*time.Second, func() time.Time { return now.Add(time.Second) })
+
+	out, _ := testutil.CollectAndFormat(c, expfmt.TypeTextPlain,
+		"multiroom_ts_pat_last_seen_timestamp_seconds")
+	// Never-seen PSI must emit no series rather than a 1970 epoch that reads as
+	// infinitely stale.
+	if strings.Contains(string(out), "multiroom_ts_pat_last_seen_timestamp_seconds") {
+		t.Errorf("unseen PAT must not emit a series:\n%s", out)
 	}
 }
 

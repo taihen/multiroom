@@ -42,9 +42,8 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	sup := newSupervisor(cfg.Interface, cfg.TableTimeout, cfg.RejoinAfter, log)
+	sup := newSupervisor(cfg.Interface, cfg.RejoinAfter, log)
 	sup.apply(ctx, cfg.Streams)
-	go sup.runTicker(ctx)
 
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(collectors.NewGoCollector(), collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}))
@@ -104,7 +103,6 @@ func streamCount(sup *supervisor) prometheus.Collector {
 // supervisor manages one Reader goroutine per stream and implements collector.Source.
 type supervisor struct {
 	iface  string
-	table  time.Duration
 	rejoin time.Duration
 	log    *slog.Logger
 
@@ -114,13 +112,12 @@ type supervisor struct {
 
 type managedReader struct {
 	src    collector.StreamSource
-	reader *stream.Reader // long-lived parser is ticked centrally (see runTicker)
-	spec   config.Stream  // last-applied spec, used to detect in-place changes
+	spec   config.Stream // last-applied spec, used to detect in-place changes
 	cancel context.CancelFunc
 }
 
-func newSupervisor(iface string, table, rejoin time.Duration, log *slog.Logger) *supervisor {
-	return &supervisor{iface: iface, table: table, rejoin: rejoin, log: log, readers: map[string]*managedReader{}}
+func newSupervisor(iface string, rejoin time.Duration, log *slog.Logger) *supervisor {
+	return &supervisor{iface: iface, rejoin: rejoin, log: log, readers: map[string]*managedReader{}}
 }
 
 // Streams implements collector.Source.
@@ -163,38 +160,14 @@ func (s *supervisor) apply(ctx context.Context, streams []config.Stream) {
 			s.log.Info("restarting stream on config change", "name", name)
 		}
 		rctx, cancel := context.WithCancel(ctx)
-		rd := stream.NewReader(st, s.iface, s.table, s.rejoin, s.log)
+		rd := stream.NewReader(st, s.iface, s.rejoin, s.log)
 		go rd.Run(rctx)
 		s.readers[name] = &managedReader{
 			src:    collector.StreamSource{Name: st.Name, Group: st.Group, Label: st.ChannelLabel, Stats: rd.Stats()},
-			reader: rd,
 			spec:   st,
 			cancel: cancel,
 		}
 		s.log.Info("started stream", "name", name, "group", st.Group)
-	}
-}
-
-// runTicker drives every reader's parser on a single ~1s cadence, independent
-// of each reader's socket I/O. This guarantees time-derived metrics (bitrate,
-// PAT/PMT timeouts) keep advancing while a reader is blocked in recvmmsg or
-// sitting in its reconnect backoff — i.e. exactly during an outage. With the
-// socket down the byte counter stops growing, so Tick computes a zero delta and
-// bitrate_bps decays to 0 instead of freezing at its last value.
-func (s *supervisor) runTicker(ctx context.Context) {
-	t := time.NewTicker(time.Second)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case now := <-t.C:
-			s.mu.RLock()
-			for _, mr := range s.readers {
-				mr.reader.Parser().Tick(now)
-			}
-			s.mu.RUnlock()
-		}
 	}
 }
 

@@ -32,25 +32,24 @@ type Collector struct {
 	staleTimeout time.Duration
 	now          func() time.Time
 
-	up        *prometheus.Desc
-	lastPkt   *prometheus.Desc
-	bytes     *prometheus.Desc
-	datagrams *prometheus.Desc
-	bitrate   *prometheus.Desc
-	tsPkts    *prometheus.Desc
-	syncLoss  *prometheus.Desc
-	ccErr     *prometheus.Desc
-	patErr    *prometheus.Desc
-	pmtErr    *prometheus.Desc
-	crcErr    *prometheus.Desc
-	scrambled *prometheus.Desc
-	rxDrops   *prometheus.Desc
-	joinErr   *prometheus.Desc
-	rejoins   *prometheus.Desc
-	rtpLost   *prometheus.Desc
-	rtpReord  *prometheus.Desc
-	rtpJitter *prometheus.Desc
-	transport *prometheus.Desc
+	up          *prometheus.Desc
+	lastPkt     *prometheus.Desc
+	bytes       *prometheus.Desc
+	datagrams   *prometheus.Desc
+	tsPkts      *prometheus.Desc
+	syncLoss    *prometheus.Desc
+	ccErr       *prometheus.Desc
+	patLastSeen *prometheus.Desc
+	pmtLastSeen *prometheus.Desc
+	crcErr      *prometheus.Desc
+	scrambled   *prometheus.Desc
+	rxDrops     *prometheus.Desc
+	joinErr     *prometheus.Desc
+	rejoins     *prometheus.Desc
+	rtpLost     *prometheus.Desc
+	rtpReord    *prometheus.Desc
+	rtpJitter   *prometheus.Desc
+	transport   *prometheus.Desc
 }
 
 var labels = []string{"name", "channel"}
@@ -66,25 +65,24 @@ func New(src Source, staleTimeout time.Duration, nowFn func() time.Time) *Collec
 	}
 	return &Collector{
 		src: src, staleTimeout: staleTimeout, now: nowFn,
-		up:        desc("stream_up", "1 if a datagram was seen within stale_timeout."),
-		lastPkt:   desc("last_packet_timestamp_seconds", "Unix time of the last datagram."),
-		bytes:     desc("received_bytes_total", "Total bytes received."),
-		datagrams: desc("received_datagrams_total", "Total UDP datagrams received."),
-		bitrate:   desc("bitrate_bps", "Bitrate over the last tick window, bits/sec."),
-		tsPkts:    desc("ts_packets_total", "Total 188-byte TS packets parsed."),
-		syncLoss:  desc("ts_sync_loss_total", "TS sync-byte alignment losses."),
-		ccErr:     desc("ts_continuity_errors_total", "TS continuity-counter errors (all PIDs)."),
-		patErr:    desc("ts_pat_errors_total", "PAT errors/timeouts (TR 101 290)."),
-		pmtErr:    desc("ts_pmt_errors_total", "PMT errors/timeouts (TR 101 290)."),
-		crcErr:    desc("ts_crc_errors_total", "PSI section CRC_32 failures (TR 101 290)."),
-		scrambled: desc("ts_scrambled", "1 if scrambled TS packets were observed."),
-		rxDrops:   desc("kernel_rx_drops_total", "Kernel UDP receive-buffer drops (SO_RXQ_OVFL)."),
-		joinErr:   desc("stream_join_errors_total", "Multicast join failures."),
-		rejoins:   desc("stream_rejoins_total", "Forced multicast re-joins after datagram silence (membership recovery)."),
-		rtpLost:   desc("rtp_packets_lost_total", "RTP packets lost (sequence gaps)."),
-		rtpReord:  desc("rtp_reorder_total", "RTP packets received out of order."),
-		rtpJitter: desc("rtp_jitter_seconds", "RFC 3550 interarrival jitter, seconds."),
-		transport: desc("transport_info", "Detected transport (value always 1).", "type"),
+		up:          desc("stream_up", "1 if a datagram was seen within stale_timeout."),
+		lastPkt:     desc("last_packet_timestamp_seconds", "Unix time of the last datagram."),
+		bytes:       desc("received_bytes_total", "Total bytes received."),
+		datagrams:   desc("received_datagrams_total", "Total UDP datagrams received."),
+		tsPkts:      desc("ts_packets_total", "Total 188-byte TS packets parsed."),
+		syncLoss:    desc("ts_sync_loss_total", "TS sync-byte alignment losses."),
+		ccErr:       desc("ts_continuity_errors_total", "TS continuity-counter errors (all PIDs)."),
+		patLastSeen: desc("ts_pat_last_seen_timestamp_seconds", "Unix time a CRC-valid PAT was last seen; alert on time()-this (TR 101 290)."),
+		pmtLastSeen: desc("ts_pmt_last_seen_timestamp_seconds", "Unix time the oldest tracked PMT was last seen; alert on time()-this (TR 101 290)."),
+		crcErr:      desc("ts_crc_errors_total", "PSI section CRC_32 failures (TR 101 290)."),
+		scrambled:   desc("ts_scrambled", "1 if scrambled TS packets were observed."),
+		rxDrops:     desc("kernel_rx_drops_total", "Kernel UDP receive-buffer drops (SO_RXQ_OVFL)."),
+		joinErr:     desc("stream_join_errors_total", "Multicast join failures."),
+		rejoins:     desc("stream_rejoins_total", "Forced multicast re-joins after datagram silence (membership recovery)."),
+		rtpLost:     desc("rtp_packets_lost_total", "RTP packets lost (sequence gaps)."),
+		rtpReord:    desc("rtp_reorder_total", "RTP packets received out of order."),
+		rtpJitter:   desc("rtp_jitter_seconds", "RFC 3550 interarrival jitter, seconds."),
+		transport:   desc("transport_info", "Detected transport (value always 1).", "type"),
 	}
 }
 
@@ -118,12 +116,18 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 		}
 		ct(c.bytes, snap.Bytes)
 		ct(c.datagrams, snap.Datagrams)
-		g(c.bitrate, float64(snap.BitrateBPS))
 		ct(c.tsPkts, snap.TSPackets)
 		ct(c.syncLoss, snap.SyncLoss)
 		ct(c.ccErr, snap.ContinuityErrors)
-		ct(c.patErr, snap.PATErrors)
-		ct(c.pmtErr, snap.PMTErrors)
+		// Freshness timestamps: emit only once seen (0 => never), so a stream that
+		// has not yet produced a PAT/PMT has no series rather than a 1970 epoch
+		// that would read as infinitely stale.
+		if snap.PATLastSeenUnixNano != 0 {
+			g(c.patLastSeen, float64(snap.PATLastSeenUnixNano)/1e9)
+		}
+		if snap.PMTLastSeenUnixNano != 0 {
+			g(c.pmtLastSeen, float64(snap.PMTLastSeenUnixNano)/1e9)
+		}
 		ct(c.crcErr, snap.CRCErrors)
 		ct(c.rxDrops, snap.KernelRxDrops)
 		ct(c.joinErr, snap.JoinErrors)

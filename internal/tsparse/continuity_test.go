@@ -13,7 +13,7 @@ func feedPackets(p *Parser, pkts ...[]byte) {
 
 func TestContinuityGoodSequence(t *testing.T) {
 	st := &Stats{}
-	p := NewParser(st, 2*time.Second)
+	p := NewParser(st)
 	feedPackets(p,
 		tsPacket(256, true, 0),
 		tsPacket(256, true, 1),
@@ -26,7 +26,7 @@ func TestContinuityGoodSequence(t *testing.T) {
 
 func TestContinuityDiscontinuity(t *testing.T) {
 	st := &Stats{}
-	p := NewParser(st, 2*time.Second)
+	p := NewParser(st)
 	feedPackets(p,
 		tsPacket(256, true, 0),
 		tsPacket(256, true, 1),
@@ -39,7 +39,7 @@ func TestContinuityDiscontinuity(t *testing.T) {
 
 func TestContinuityWrapIsOK(t *testing.T) {
 	st := &Stats{}
-	p := NewParser(st, 2*time.Second)
+	p := NewParser(st)
 	feedPackets(p,
 		tsPacket(256, true, 15),
 		tsPacket(256, true, 0), // legal wrap 15->0
@@ -51,7 +51,7 @@ func TestContinuityWrapIsOK(t *testing.T) {
 
 func TestContinuityNoPayloadDoesNotIncrement(t *testing.T) {
 	st := &Stats{}
-	p := NewParser(st, 2*time.Second)
+	p := NewParser(st)
 	feedPackets(p,
 		tsPacket(256, true, 4),
 		tsPacket(256, false, 4), // no payload: CC must stay 4, not an error
@@ -64,7 +64,7 @@ func TestContinuityNoPayloadDoesNotIncrement(t *testing.T) {
 
 func TestContinuityDuplicateAllowed(t *testing.T) {
 	st := &Stats{}
-	p := NewParser(st, 2*time.Second)
+	p := NewParser(st)
 	feedPackets(p,
 		tsPacket(256, true, 4),
 		tsPacket(256, true, 4), // one legal duplicate
@@ -77,7 +77,7 @@ func TestContinuityDuplicateAllowed(t *testing.T) {
 
 func TestContinuitySecondDuplicateIsError(t *testing.T) {
 	st := &Stats{}
-	p := NewParser(st, 2*time.Second)
+	p := NewParser(st)
 	feedPackets(p,
 		tsPacket(256, true, 4),
 		tsPacket(256, true, 4), // 1st duplicate: legal

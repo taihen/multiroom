@@ -9,10 +9,11 @@
 #     group/port/source_ip changes (a reader restart) and on process restart.
 #     rate()/increase() handle the reset; raw increase(...) > 0 over a window
 #     that spans a reload would false-fire, so it is avoided.
-#   * Impairment alerts (CC, PSI) are gated on `stream_up == 1`. During a full
-#     outage PAT/PMT errors climb once per table_timeout window and CC state is
-#     meaningless; gating keeps "stream is down" and "stream is degraded"
-#     separate so they page differently.
+#   * Impairment alerts (CC, PSI) are gated on `stream_up == 1`. PSI staleness is
+#     derived here from the *_last_seen_timestamp_seconds gauges (the exporter
+#     publishes freshness, not a baked-in timeout), so the 2s threshold lives in
+#     this rule, not the binary. During a full outage the timestamps simply go
+#     stale; gating on stream_up keeps "down" and "degraded" paging separately.
 #   * Dead vs flapping is split via stream_rejoins_total (silence recovery) vs
 #     stream_join_errors_total (socket/dial failure), mirroring the exporter.
 
@@ -20,8 +21,8 @@ groups:
   - name: multiroom-recording
     interval: 30s
     rules:
-      # Bitrate from the byte counter averaged over the scrape window. Prefer
-      # this over the multiroom_bitrate_bps gauge, which is a single 1s sample.
+      # Bitrate from the byte counter averaged over the scrape window. The
+      # exporter exposes only the raw counter; bitrate is derived here.
       - record: multiroom:bitrate_bps:rate1m
         expr: rate(multiroom_received_bytes_total[1m]) * 8
 
@@ -31,11 +32,6 @@ groups:
 
       - record: multiroom:rx_drops:rate5m
         expr: rate(multiroom_kernel_rx_drops_total[5m])
-
-      - record: multiroom:psi_errors:rate5m
-        expr: |
-          rate(multiroom_ts_pat_errors_total[5m])
-          + rate(multiroom_ts_pmt_errors_total[5m])
 
       # RTP loss as a fraction of RTP packets received, RTP streams only.
       - record: multiroom:rtp_loss:ratio5m
@@ -112,11 +108,15 @@ groups:
             Continuity-counter errors while up — packet loss or corruption on
             the path. Cross-check multiroom:rx_drops:rate5m to rule out the probe.
 
-      # PSI not refreshing while up: PAT/PMT timing out (table_timeout) on a
-      # live stream, not a full outage.
+      # PSI not refreshing while up: PAT or PMT last seen more than 2s ago on a
+      # live stream, not a full outage. The threshold lives here (not the binary)
+      # because the exporter publishes freshness timestamps, not a timeout count.
       - alert: MultiroomPSITimeout
         expr: |
-          multiroom:psi_errors:rate5m > 0
+          (
+            time() - multiroom_ts_pat_last_seen_timestamp_seconds > 2
+            or time() - multiroom_ts_pmt_last_seen_timestamp_seconds > 2
+          )
           and on (name, channel) multiroom_stream_up == 1
         for: 5m
         labels:

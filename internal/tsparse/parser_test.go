@@ -9,7 +9,7 @@ var epoch = time.Unix(1_700_000_000, 0)
 
 func TestFeedCountsPacketsAndBytes(t *testing.T) {
 	st := &Stats{}
-	p := NewParser(st, 2*time.Second)
+	p := NewParser(st)
 	dg := udpDatagram(tsPacket(256, true, 0), tsPacket(256, true, 1))
 	p.Feed(epoch, dg)
 
@@ -31,46 +31,27 @@ func TestFeedCountsPacketsAndBytes(t *testing.T) {
 	}
 }
 
-// TestTickBitrateDecaysWhenSilent is the property the central ticker relies on:
-// once a stream stops delivering bytes (socket error / encoder off), a Tick with
-// no intervening Feed must drive bitrate_bps to 0 rather than freeze it at the
-// last value. This is what stops a dead channel from reporting full bitrate.
-func TestTickBitrateDecaysWhenSilent(t *testing.T) {
+// TestResetLinkPreservesPSIFreshness verifies ResetLink clears only the
+// link-layer baseline: a reconnect must not touch the PAT/PMT last-seen
+// timestamps (a stream stale before the reconnect must stay stale, not reset to
+// "just seen"), and a fresh RTP sequence after reset must not be counted as loss.
+func TestResetLinkPreservesPSIFreshness(t *testing.T) {
 	st := &Stats{}
-	p := NewParser(st, 2*time.Second)
-	dg := udpDatagram(tsPacket(256, true, 0))
+	p := NewParser(st)
 
-	p.Tick(epoch) // seed the bitrate window (no delta yet)
-	p.Feed(epoch.Add(500*time.Millisecond), dg)
-	p.Tick(epoch.Add(time.Second)) // one datagram in ~1s => bitrate > 0
-	if st.Snapshot().BitrateBPS == 0 {
-		t.Fatal("BitrateBPS = 0 after feeding a datagram, want > 0")
+	p.Feed(epoch, udpDatagram(patPacket(0x0100)))
+	p.Feed(epoch, udpDatagram(pmtPacket(0x0100)))
+	patSeen := st.Snapshot().PATLastSeenUnixNano
+	if patSeen != epoch.UnixNano() {
+		t.Fatalf("PATLastSeen = %d, want %d", patSeen, epoch.UnixNano())
 	}
 
-	// Outage: tick again with no feed. Byte delta is 0, so bitrate must drop.
-	p.Tick(epoch.Add(2 * time.Second))
-	if got := st.Snapshot().BitrateBPS; got != 0 {
-		t.Errorf("BitrateBPS = %d after silent tick, want 0", got)
-	}
-}
+	p.ResetLink() // simulate a socket reconnect
 
-// TestResetLinkPreservesBitrateWindow verifies ResetLink clears only the
-// link-layer baseline: a reconnect must not reset the byte-delta window (else
-// bitrate would glitch), and a fresh RTP sequence after reset must not be
-// counted as loss.
-func TestResetLinkPreservesBitrateWindow(t *testing.T) {
-	st := &Stats{}
-	p := NewParser(st, 2*time.Second)
-
-	p.Tick(epoch)
-	p.Feed(epoch.Add(500*time.Millisecond), udpDatagram(tsPacket(256, true, 0)))
-
-	p.ResetLink() // simulate a socket reconnect mid-window
-
-	// The bitrate window survives: the byte delta since the seed tick is intact.
-	p.Tick(epoch.Add(time.Second))
-	if st.Snapshot().BitrateBPS == 0 {
-		t.Error("BitrateBPS = 0 after ResetLink, want bitrate window preserved")
+	// PSI freshness survives the reconnect: the timestamps are untouched, so a
+	// stale table keeps reading stale across the gap.
+	if got := st.Snapshot().PATLastSeenUnixNano; got != patSeen {
+		t.Errorf("PATLastSeen = %d after ResetLink, want %d (freshness must survive reconnect)", got, patSeen)
 	}
 
 	// RTP baseline was cleared: the next packet seeds afresh, no spurious loss.
@@ -82,7 +63,7 @@ func TestResetLinkPreservesBitrateWindow(t *testing.T) {
 
 func TestFeedSyncLoss(t *testing.T) {
 	st := &Stats{}
-	p := NewParser(st, 2*time.Second)
+	p := NewParser(st)
 	// 200 bytes, not a multiple of 188, with no valid sync at start.
 	bad := make([]byte, 200)
 	p.Feed(epoch, bad)
@@ -93,7 +74,7 @@ func TestFeedSyncLoss(t *testing.T) {
 
 func TestFeedScramblingFlag(t *testing.T) {
 	st := &Stats{}
-	p := NewParser(st, 2*time.Second)
+	p := NewParser(st)
 	pkt := tsPacket(256, true, 0)
 	pkt[3] |= 0x80 // transport_scrambling_control = 0b10
 	p.Feed(epoch, udpDatagram(pkt))
