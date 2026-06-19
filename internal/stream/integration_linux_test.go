@@ -103,7 +103,7 @@ func testLogger() *slog.Logger { return slog.New(slog.NewTextHandler(io.Discard,
 func runReader(t *testing.T) *Reader {
 	t.Helper()
 	st := config.Stream{Name: "lo_test", Group: testGroup, Port: testPort, ChannelLabel: "Loopback"}
-	r := NewReader(st, "lo", time.Second, 0, testLogger())
+	r := NewReader(st, "lo", 0, testLogger())
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
