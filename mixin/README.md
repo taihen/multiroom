@@ -2,7 +2,7 @@
 
 Opinionated Prometheus rules and a Grafana dashboard for the metrics exported by
 [multiroom](../README.md). They encode the TR 101 290 / RTP semantics so every
-probe in a fleet alerts identically — instead of each consumer re-deriving (and
+probe in a fleet alerts identically, instead of each consumer re-deriving (and
 getting wrong) what "unhealthy" means from the raw counters.
 
 | File | Purpose |
@@ -13,7 +13,7 @@ getting wrong) what "unhealthy" means from the raw counters.
 
 ## Install
 
-**Rules** — point Prometheus at the file:
+**Rules.** Point Prometheus at the file:
 
 ```yaml
 # prometheus.yml
@@ -21,7 +21,7 @@ rule_files:
   - /etc/prometheus/rules/multiroom.rules.yml
 ```
 
-**Dashboard** — import `multiroom-dashboard.json` in Grafana and pick the
+**Dashboard.** Import `multiroom-dashboard.json` in Grafana and pick the
 Prometheus data source when prompted.
 
 ## Verify the rules
@@ -40,17 +40,17 @@ The exporter exposes raw primitives with semantics that are easy to alert on
 incorrectly. The rules exist to get them right once:
 
 - **Counters reset on reconfig.** Changing a stream's `group`/`port`/`source_ip`
-  restarts that reader and resets its counters; so does a process restart. Every
-  rate alert uses `rate()`/`increase()`, which tolerate resets. A naive
-  `some_total > N` over a window that spans a reload would false-fire.
+  restarts that reader and resets its counters, and a process restart does the
+  same. Every rate alert uses `rate()`/`increase()`, which tolerate resets. A
+  naive `some_total > N` over a window that spans a reload would false-fire.
 
 - **Dead vs flapping vs join-failure are three different things.**
   `MultiroomStreamDown` fires only when a stream is silent **and** not recovering
   (`stream_rejoins_total` flat). `MultiroomMembershipFlapping` watches rejoins
   climbing (switch-side IGMP membership lost and re-issued).
   `MultiroomJoinErrors` watches `stream_join_errors_total` (the dial/socket
-  itself failing — SSM unsupported, interface down, `rp_filter`). They page
-  differently because the fix is different.
+  itself failing, such as SSM unsupported, interface down, or `rp_filter`). They
+  page differently because the fix is different.
 
 - **Impairment alerts are gated on `stream_up == 1`.** During a full outage the
   PAT/PMT last-seen timestamps simply go stale and continuity state is
@@ -58,24 +58,24 @@ incorrectly. The rules exist to get them right once:
   same root cause.
 
 - **PSI staleness is derived, not a baked-in timeout.** The exporter publishes
-  `ts_pat_last_seen_timestamp_seconds` / `ts_pmt_last_seen_timestamp_seconds`;
-  `MultiroomPSITimeout` alerts on `time() - <last_seen> > 2`. The threshold lives
-  in the rule, so it is tunable per site without redeploying the binary.
+  `ts_pat_last_seen_timestamp_seconds` / `ts_pmt_last_seen_timestamp_seconds`,
+  and `MultiroomPSITimeout` alerts on `time() - <last_seen> > 2`. The threshold
+  lives in the rule, so it is tunable per site without redeploying the binary.
 
 - **Probe-induced loss is surfaced first.** `MultiroomKernelRxDrops` flags
-  `kernel_rx_drops_total` (receive-buffer overflow on the probe — raise
+  `kernel_rx_drops_total` (receive-buffer overflow on the probe, so raise
   `net.core.rmem_max`). Rule this out before treating continuity errors as a
   network fault.
 
 - **Bitrate is derived from the counter.** The dashboard and the
   `multiroom:bitrate_bps:rate1m` recording rule compute bitrate as
   `rate(multiroom_received_bytes_total[1m]) * 8` over the scrape window. The
-  exporter exposes the raw byte counter only — there is no in-process bitrate
-  gauge — so the averaging window is the consumer's choice.
+  exporter exposes the raw byte counter only (there is no in-process bitrate
+  gauge), so the averaging window is the consumer's choice.
 
-- **RTP series are RTP-only.** `rtp_*` metrics exist only when the stream is RTP;
-  the rules compare the series directly, which naturally selects only RTP streams
-  (UDP streams have no such series to match).
+- **RTP series are RTP-only.** `rtp_*` metrics exist only when the stream is RTP,
+  and the rules compare the series directly, which naturally selects only RTP
+  streams (UDP streams have no such series to match).
 
 - **`ts_scrambled` is "ever observed", not "currently".** It latches to 1 for the
   process lifetime, so it is shown as a state panel and is **not** alerted on.

@@ -4,19 +4,19 @@
 that answers that question and reports it to Prometheus.
 
 You plug a Raspberry Pi 4 into the same network port a TV set-top box would use,
-point multiroom at the IPTV channels you want to watch, and it tells you — per
-channel — whether the stream is flowing and whether it's healthy. Think of it as
+point multiroom at the IPTV channels you want to watch, and it tells you, per
+channel, whether the stream is flowing and whether it's healthy. Think of it as
 a permanent, automated stand-in for "let's send a technician to plug in a box
 and see if the picture is fine."
 
 It watches the stream at the packet level only. It does **not** decode the
-picture or sound, so it can't catch a frozen or black screen — but it *can*
+picture or sound, so it can't catch a frozen or black screen. It can, though,
 catch the network problems that cause them (missing packets, signal dropouts,
 scrambling), and it's light enough to watch several channels at once on a Pi
 without overheating.
 
 > **New to the terminology?** A quick glossary is at the [bottom of this
-> page](#glossary). Terms like *multicast*, *SSM*, and *TS packet* are explained
+> page](#glossary). Terms like multicast, SSM, and TS packet are explained
 > there.
 
 ## Quick start
@@ -27,11 +27,11 @@ On a Raspberry Pi (64-bit Raspberry Pi OS, arm64):
 # 1. Install
 sudo apt install ./multiroom_<version>_linux_arm64.deb
 
-# 2. Configure — copy the example, then edit it for your channels
+# 2. Configure: copy the example, then edit it for your channels
 sudo cp /etc/multiroom/config.example.yaml /etc/multiroom/config.yaml
 sudoedit /etc/multiroom/config.yaml
 
-# 3. One-time network tuning (see "Network setup" below — this matters)
+# 3. One-time network tuning (see "Network setup" below, it matters)
 sudoedit /etc/sysctl.d/99-multiroom.conf
 sudo sysctl --system
 
@@ -42,7 +42,7 @@ sudo systemctl enable --now multiroom
 curl -s localhost:9886/metrics | grep multiroom_stream_up
 ```
 
-A healthy channel shows `multiroom_stream_up 1`. That's it — Prometheus can now
+A healthy channel shows `multiroom_stream_up 1`. That's it. Prometheus can now
 scrape `http://<pi>:9886/metrics`.
 
 The package installs a locked-down systemd service that runs as its own
@@ -51,13 +51,13 @@ unprivileged `multiroom` user, so you don't need to run anything as root.
 ## Configuring channels
 
 Configuration is a YAML file. multiroom reloads it automatically when you save
-changes (or when you run `systemctl reload multiroom`) — no restart needed.
+changes (or when you run `systemctl reload multiroom`). No restart needed.
 
 ```yaml
 listen: ":9886"          # address the /metrics page is served on
 interface: eth0          # the network port plugged into the IPTV feed
-stale_timeout: 5s        # no data for this long => the channel is marked "down"
-rejoin_after: 30s        # silent this long => re-request the stream from the network
+stale_timeout: 5s        # no data for this long means the channel is marked "down"
+rejoin_after: 30s        # silent this long means re-request the stream from the network
 
 streams:
   - name: bbc_one_hd               # short id, used in metrics
@@ -72,7 +72,7 @@ streams:
 ```
 
 **Set `source_ip` if you can.** Most telco IPTV only delivers a channel when you
-ask for it *from a specific server* — this is called Source-Specific Multicast
+ask for it from a specific server. This is called Source-Specific Multicast
 (SSM). If you fill in `source_ip`, multiroom asks correctly. If you leave it out,
 it makes a more general request that many provider networks simply ignore, and
 you'll see no data.
@@ -89,11 +89,11 @@ you'll see no data.
 
 The health checks follow [ETSI TR 101 290](https://www.etsi.org/standards)
 Priority-1, the broadcast industry's baseline for "is this transport stream
-healthy" — so the signals map to what monitoring gear in the field already uses.
+healthy". So the signals map to what monitoring gear in the field already uses.
 
-The probe reports raw numbers. *Thresholds* — "how stale is too stale", "how
-many errors is a problem" — live in your Prometheus alert rules, not baked into
-the binary, so you can tune them per site without redeploying. The shipped
+The probe reports raw numbers. The thresholds (how stale is too stale, how many
+errors is a problem) live in your Prometheus alert rules, not baked into the
+binary, so you can tune them per site without redeploying. The shipped
 [mixin](mixin/) gives you sensible defaults for both.
 
 ### Full metrics reference
@@ -107,12 +107,12 @@ friendly `channel_label`).
 | `multiroom_last_packet_timestamp_seconds` | gauge | When the last packet arrived (Unix time) |
 | `multiroom_received_bytes_total` | counter | Bytes received |
 | `multiroom_received_datagrams_total` | counter | UDP packets received |
-| `multiroom_transport_info{type}` | gauge | Always 1; `type` is `udp` or `rtp` |
+| `multiroom_transport_info{type}` | gauge | Always 1. `type` is `udp` or `rtp` |
 | `multiroom_ts_packets_total` | counter | 188-byte TS packets parsed |
 | `multiroom_ts_sync_loss_total` | counter | Times the packet alignment was lost |
 | `multiroom_ts_continuity_errors_total` | counter | Continuity-counter errors (across all PIDs) |
-| `multiroom_ts_pat_last_seen_timestamp_seconds` | gauge | When a valid PAT table was last seen; alert on `time() - this` |
-| `multiroom_ts_pmt_last_seen_timestamp_seconds` | gauge | When the oldest tracked PMT table was last seen; alert on `time() - this` |
+| `multiroom_ts_pat_last_seen_timestamp_seconds` | gauge | When a valid PAT table was last seen. Alert on `time() - this` |
+| `multiroom_ts_pmt_last_seen_timestamp_seconds` | gauge | When the oldest tracked PMT table was last seen. Alert on `time() - this` |
 | `multiroom_ts_crc_errors_total` | counter | Table checksum (CRC_32) failures |
 | `multiroom_ts_scrambled` | gauge | 1 if scrambled (encrypted) packets were seen |
 | `multiroom_rtp_packets_lost_total` | counter | Lost packets, from sequence gaps (RTP only) |
@@ -122,7 +122,7 @@ friendly `channel_label`).
 | `multiroom_stream_join_errors_total` | counter | Failed attempts to join a channel |
 | `multiroom_stream_rejoins_total` | counter | Re-joins forced after `rejoin_after` of silence |
 | `multiroom_config_streams` | gauge | How many channels are configured |
-| `multiroom_build_info{version}` | gauge | Always 1; carries the build version |
+| `multiroom_build_info{version}` | gauge | Always 1. Carries the build version |
 
 Standard Go runtime metrics (`go_*`, `process_*`) are exported too.
 
@@ -177,18 +177,18 @@ recent `multiroom_ts_pat_last_seen_timestamp_seconds`, and
 
 ## Scraping with Prometheus
 
-multiroom is a plain pull target: it serves `/metrics`, plus `/-/healthy` and
+multiroom is a plain pull target. It serves `/metrics`, plus `/-/healthy` and
 `/-/ready` for health checks.
 
 - **Pi reachable from Prometheus** (management network or VPN): scrape it
   directly.
 - **Pi behind customer NAT** (can't be reached from outside): run a Prometheus
-  Agent or Grafana Alloy next to it and have *that* push metrics outbound with
+  Agent or Grafana Alloy next to it and have that push metrics outbound with
   `remote_write`. The probe itself stays a simple pull target either way.
 
 ## Alerts and dashboard
 
-The probe gives you raw signals; turning them into alerts and graphs is your
+The probe gives you raw signals. Turning them into alerts and graphs is your
 job, and some of the semantics are subtle (counters reset when you reconfigure a
 channel, staleness is derived from "last seen" timestamps, and a dead channel
 looks different from a flapping one).
@@ -215,12 +215,12 @@ Tagged releases build the `.deb` package via goreleaser.
   matters in practice.
 - **Editing a channel restarts just that channel.** Adding or removing channels
   reloads cleanly. Changing an existing channel's `group`, `port`, or
-  `source_ip` restarts only that one reader (its counters reset to zero); every
-  other channel keeps running untouched.
+  `source_ip` restarts only that one reader and its counters reset to zero.
+  Every other channel keeps running untouched.
 - **Table tracking needs a well-formed PAT.** multiroom checks every PAT/PMT
-  table's checksum before trusting it — a corrupt one is dropped and counted in
+  table's checksum before trusting it. A corrupt one is dropped and counted in
   `ts_crc_errors_total` rather than poisoning the tracking. It only validates
-  tables that fit in a single packet (the normal case for IPTV); a table split
+  tables that fit in a single packet (the normal case for IPTV). A table split
   across packets is skipped rather than trusted.
 - **`kernel_rx_drops_total` only counts after the first drop.** The OS reports
   dropped-packet counts only once a buffer overflow has happened, so this stays
@@ -229,26 +229,26 @@ Tagged releases build the `.deb` package via goreleaser.
 
 ## Glossary
 
-- **Multicast** — one stream sent once and delivered to many receivers at a
+- **Multicast**: one stream sent once and delivered to many receivers at a
   shared address (the `group`). IPTV uses it so the network isn't sending a
   separate copy of each channel to every viewer.
-- **SSM (Source-Specific Multicast)** — asking for a channel *from one specific
-  server*. Telco IPTV almost always requires this; it's what `source_ip` sets.
-  Without a source, multiroom does a more general "any source" request that many
-  networks won't honour.
-- **Datagram** — one UDP packet off the wire. One datagram usually carries
+- **SSM (Source-Specific Multicast)**: asking for a channel from one specific
+  server. Telco IPTV almost always requires this, and it's what `source_ip`
+  sets. Without a source, multiroom does a more general "any source" request
+  that many networks won't honour.
+- **Datagram**: one UDP packet off the wire. One datagram usually carries
   several TS packets.
-- **TS packet** — a fixed 188-byte chunk of an MPEG transport stream, the unit
+- **TS packet**: a fixed 188-byte chunk of an MPEG transport stream, the unit
   IPTV is built from.
-- **PAT / PMT** — small tables inside the stream that list what programs and
+- **PAT / PMT**: small tables inside the stream that list what programs and
   tracks it contains. If they go stale, the receiver loses its map of the
   channel.
-- **Continuity error** — a gap in the per-track counter that should tick up by
-  one each packet; a sign packets were lost or duplicated.
-- **RTP** — an optional wrapper around the TS packets that adds a sequence
+- **Continuity error**: a gap in the per-track counter that should tick up by
+  one each packet. A sign that packets were lost or duplicated.
+- **RTP**: an optional wrapper around the TS packets that adds a sequence
   number and timestamp, which lets multiroom measure loss, reordering, and
   jitter precisely.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).
