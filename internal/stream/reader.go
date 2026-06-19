@@ -91,10 +91,11 @@ func makeMessages() []ipv4.Message {
 
 // pump is the orchestration loop. It makes no OS calls, so it is fully testable
 // with a fake packetSource. It reads batches, feeds each datagram to the parser,
-// and folds SO_RXQ_OVFL drop deltas into the counter. It does NOT fire Tick:
-// cadence is owned by the supervisor's central ticker so time-based metrics keep
-// advancing even while this loop is in backoff. The per-read deadline still
-// bounds how long a silent stream blocks before re-checking ctx.
+// and folds SO_RXQ_OVFL drop deltas into the counter. It emits no time-based
+// metrics: liveness and PSI staleness are derived at scrape time from the
+// last-packet/last-seen timestamps the parser publishes, so a stalled stream
+// reads as stale without this loop ticking. The per-read deadline bounds how
+// long a silent stream blocks before re-checking ctx (and the rejoin timer).
 func (r *Reader) pump(ctx context.Context, src packetSource) error {
 	ms := makeMessages()
 
@@ -113,9 +114,10 @@ func (r *Reader) pump(ctx context.Context, src packetSource) error {
 		n, err := src.ReadBatch(ms, time.Now().Add(time.Second))
 		if err != nil {
 			if ne, ok := err.(net.Error); ok && ne.Timeout() {
-				// Brief silence is fine; the central ticker keeps metrics fresh.
-				// But a prolonged gap usually means the switch-side IGMP
-				// membership was dropped — re-dial to re-issue the join.
+				// Brief silence is fine; scrape-time staleness already reflects
+				// it via the last-packet timestamp. But a prolonged gap usually
+				// means the switch-side IGMP membership was dropped — re-dial to
+				// re-issue the join.
 				if r.rejoinAfter > 0 && time.Since(lastProgress) > r.rejoinAfter {
 					return errSilentRejoin
 				}

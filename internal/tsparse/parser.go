@@ -14,8 +14,7 @@ type Parser struct {
 	stats *Stats
 
 	lastCC  map[uint16]uint8 // pid -> last continuity_counter seen with payload
-	ccInit  map[uint16]bool
-	dupSeen map[uint16]bool // pid -> a duplicate CC has already been observed (TR 101 290: one is legal)
+	dupSeen map[uint16]bool  // pid -> a duplicate CC has already been observed (TR 101 290: one is legal)
 
 	rtpInit bool
 	lastSeq uint16
@@ -40,7 +39,6 @@ type Parser struct {
 // reads as stale (rather than resetting to "just seen") across the reconnect.
 func (p *Parser) ResetLink() {
 	clear(p.lastCC)
-	clear(p.ccInit)
 	clear(p.dupSeen)
 	p.rtpInit = false
 	p.jitterInit = false
@@ -52,7 +50,6 @@ func NewParser(st *Stats) *Parser {
 	return &Parser{
 		stats:   st,
 		lastCC:  make(map[uint16]uint8),
-		ccInit:  make(map[uint16]bool),
 		dupSeen: make(map[uint16]bool),
 		pmtPIDs: make(map[uint16]bool),
 		lastPMT: make(map[uint16]time.Time),

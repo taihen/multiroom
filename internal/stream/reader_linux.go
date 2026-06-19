@@ -63,8 +63,9 @@ func (r *Reader) runOnce(ctx context.Context) (err error) {
 		return err
 	}
 	defer func() { _ = src.Close() }()
-	// Fresh socket => fresh CC/RTP baseline, but keep the bitrate/table windows
-	// alive so the central ticker can keep emitting fresh metrics across the gap.
+	// Fresh socket => fresh CC/RTP baseline, but keep the PSI freshness
+	// timestamps alive so a stale stream keeps reading as stale across the
+	// reconnect instead of resetting to "just seen".
 	r.parser.ResetLink()
 	return r.pump(ctx, src)
 }
