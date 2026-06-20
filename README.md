@@ -21,6 +21,9 @@ without overheating.
 
 ## Quick start
 
+> Starting from a blank SD card? See [PI-SETUP.md](PI-SETUP.md) for the full
+> headless Raspberry Pi 4B setup, then come back here.
+
 On a Raspberry Pi (64-bit Raspberry Pi OS, arm64):
 
 ```bash
