@@ -61,14 +61,37 @@ func TestResetLinkPreservesPSIFreshness(t *testing.T) {
 	}
 }
 
+// A whole datagram with no recognizable framing is an undetected datagram, NOT
+// a TS_sync_loss: the two are tracked separately so framing health is observable.
+func TestFeedUndetectedDatagram(t *testing.T) {
+	st := &Stats{}
+	p := NewParser(st)
+	bad := make([]byte, 200) // no valid sync at start, not UDP/TS or RTP/TS
+	p.Feed(epoch, bad)
+	snap := st.Snapshot()
+	if snap.UndetectedDatagrams == 0 {
+		t.Error("expected UndetectedDatagrams > 0 for unframed datagram")
+	}
+	if snap.SyncLoss != 0 {
+		t.Errorf("SyncLoss = %d for unframed datagram, want 0 (counted as undetected)", snap.SyncLoss)
+	}
+}
+
+// A datagram that frames cleanly (sync at 0 and 188) but then loses TS alignment
+// mid-stream is a TS_sync_loss, not an undetected datagram.
 func TestFeedSyncLoss(t *testing.T) {
 	st := &Stats{}
 	p := NewParser(st)
-	// 200 bytes, not a multiple of 188, with no valid sync at start.
-	bad := make([]byte, 200)
-	p.Feed(epoch, bad)
-	if st.Snapshot().SyncLoss == 0 {
-		t.Error("expected SyncLoss > 0 for unaligned/garbage datagram")
+	// Two aligned TS packets confirm framing, then a 188-byte run with no sync.
+	dg := udpDatagram(tsPacket(256, true, 0), tsPacket(256, true, 1))
+	dg = append(dg, make([]byte, TSPacketSize)...) // third "packet" lacks 0x47
+	p.Feed(epoch, dg)
+	snap := st.Snapshot()
+	if snap.SyncLoss == 0 {
+		t.Error("expected SyncLoss > 0 for mid-datagram misalignment")
+	}
+	if snap.UndetectedDatagrams != 0 {
+		t.Errorf("UndetectedDatagrams = %d for framed datagram, want 0", snap.UndetectedDatagrams)
 	}
 }
 

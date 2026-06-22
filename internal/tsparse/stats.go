@@ -6,17 +6,23 @@ import "sync/atomic"
 // only by the owning reader goroutine (via Parser) and read concurrently by
 // the collector via Snapshot, so all access is atomic.
 type Stats struct {
-	Datagrams        atomic.Uint64
-	Bytes            atomic.Uint64
-	TSPackets        atomic.Uint64
-	SyncLoss         atomic.Uint64
-	ContinuityErrors atomic.Uint64
-	CRCErrors        atomic.Uint64
-	JoinErrors       atomic.Uint64
-	Rejoins          atomic.Uint64
-	KernelRxDrops    atomic.Uint64
-	RTPLost          atomic.Uint64
-	RTPReorder       atomic.Uint64
+	Datagrams atomic.Uint64
+	Bytes     atomic.Uint64
+	TSPackets atomic.Uint64
+	SyncLoss  atomic.Uint64
+	// UndetectedDatagrams counts datagrams whose framing was recognized as
+	// neither raw UDP/TS nor RTP/TS. It is kept distinct from SyncLoss (which is
+	// TS_sync_loss WITHIN a recognized datagram) so framing health is observable
+	// directly: undetected==0 proves every datagram was UDP/TS or RTP/TS, rather
+	// than that fact being inferred from SyncLoss happening to be 0.
+	UndetectedDatagrams atomic.Uint64
+	ContinuityErrors    atomic.Uint64
+	CRCErrors           atomic.Uint64
+	JoinErrors          atomic.Uint64
+	Rejoins             atomic.Uint64
+	KernelRxDrops       atomic.Uint64
+	RTPLost             atomic.Uint64
+	RTPReorder          atomic.Uint64
 
 	scrambled          atomic.Bool
 	transport          atomic.Int32
@@ -58,6 +64,7 @@ type Snapshot struct {
 	Bytes               uint64
 	TSPackets           uint64
 	SyncLoss            uint64
+	UndetectedDatagrams uint64
 	ContinuityErrors    uint64
 	CRCErrors           uint64
 	JoinErrors          uint64
@@ -80,6 +87,7 @@ func (s *Stats) Snapshot() Snapshot {
 		Bytes:               s.Bytes.Load(),
 		TSPackets:           s.TSPackets.Load(),
 		SyncLoss:            s.SyncLoss.Load(),
+		UndetectedDatagrams: s.UndetectedDatagrams.Load(),
 		ContinuityErrors:    s.ContinuityErrors.Load(),
 		CRCErrors:           s.CRCErrors.Load(),
 		JoinErrors:          s.JoinErrors.Load(),

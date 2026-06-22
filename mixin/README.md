@@ -73,6 +73,15 @@ incorrectly. The rules exist to get them right once:
   exporter exposes the raw byte counter only (there is no in-process bitrate
   gauge), so the averaging window is the consumer's choice.
 
+- **Framing failure is separate from continuity errors.**
+  `undetected_datagrams_total` counts datagrams whose transport is neither UDP/TS
+  nor RTP/TS, so nothing in them is parsed; `ts_sync_loss_total` counts TS
+  alignment lost *within* a datagram that framed correctly.
+  `MultiroomUndetectedFraming` alerts on the former while up — the probe is
+  receiving packets it cannot frame (wrong transport/payload type, or a non-TS
+  stream on the group) — so this is caught directly instead of being inferred
+  from a flat sync-loss counter.
+
 - **RTP series are RTP-only.** `rtp_*` metrics exist only when the stream is RTP,
   and the rules compare the series directly, which naturally selects only RTP
   streams (UDP streams have no such series to match).
@@ -87,6 +96,7 @@ Thresholds are deliberately conservative defaults. Adjust per deployment:
 | Alert | Default | Knob |
 |-------|---------|------|
 | `MultiroomContinuityErrors` | `> 1` err/s for 5m | path quality tolerance |
+| `MultiroomUndetectedFraming` | `> 0` /s for 5m | any unrecognized framing is a fault |
 | `MultiroomMembershipFlapping` | `>= 3` rejoins / 15m | flap sensitivity |
 | `MultiroomRTPJitterHigh` | `> 0.05` s for 5m | STB buffer headroom |
 | `MultiroomStreamDown` | `for: 2m` | outage debounce |

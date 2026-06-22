@@ -80,6 +80,32 @@ tests:
               summary: 'TS continuity errors on Up (2.00/s)'
               description: 'Continuity-counter errors while up — packet loss or corruption on the path. Cross-check multiroom:rx_drops:rate5m to rule out the probe.'
 
+  # ---- Undetected framing gated on stream_up ----
+  - name: undetected framing while up
+    interval: 1m
+    input_series:
+      # 60/min = 1/s of unparseable datagrams while up: must fire.
+      - series: 'multiroom_undetected_datagrams_total{name="ch1",channel="Up"}'
+        values: '0+60x10'
+      - series: 'multiroom_stream_up{name="ch1",channel="Up"}'
+        values: '1x10'
+      # Same rate but the stream is down: paged as Down, must be suppressed here.
+      - series: 'multiroom_undetected_datagrams_total{name="ch2",channel="Down"}'
+        values: '0+60x10'
+      - series: 'multiroom_stream_up{name="ch2",channel="Down"}'
+        values: '0x10'
+    alert_rule_test:
+      - alertname: MultiroomUndetectedFraming
+        eval_time: 8m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              name: ch1
+              channel: Up
+            exp_annotations:
+              summary: 'Unrecognized framing on Up (1.00/s)'
+              description: 'Datagrams are arriving but are neither UDP/TS nor RTP/TS, so none are parsed — check the source transport and payload type for this group.'
+
   # ---- PSI timeout gated on up; staleness derived from last-seen timestamps ----
   # A frozen last-seen timestamp goes stale as time() advances; a timestamp that
   # tracks wall clock (0+60x10, +60s per 1m sample) stays fresh. Here PAT is

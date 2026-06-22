@@ -314,6 +314,28 @@
           "refId": "A"
         }
       ]
+    },
+    {
+      "title": "Framing health (sync loss & undetected)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 28 },
+      "description": "Two distinct framing faults. Sync loss = TS lost 188-byte alignment within a datagram whose transport WAS recognized. Undetected = the whole datagram was neither UDP/TS nor RTP/TS (unknown framing, e.g. an unexpected RTP payload type or header the probe cannot parse); none of it is parsed. Both flat at 0 means every datagram framed cleanly and stayed aligned — read this instead of inferring it from sync loss alone.",
+      "fieldConfig": { "defaults": { "unit": "pps", "custom": { "fillOpacity": 10 } } },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "rate(multiroom_ts_sync_loss_total{name=~\"$name\", instance=~\"$instance\"}[5m])",
+          "legendFormat": "sync loss {{channel}} · {{instance}}",
+          "refId": "A"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "rate(multiroom_undetected_datagrams_total{name=~\"$name\", instance=~\"$instance\"}[5m])",
+          "legendFormat": "undetected {{channel}} · {{instance}}",
+          "refId": "B"
+        }
+      ]
     }
   ]
 }

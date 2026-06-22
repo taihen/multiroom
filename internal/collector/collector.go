@@ -38,6 +38,7 @@ type Collector struct {
 	datagrams   *prometheus.Desc
 	tsPkts      *prometheus.Desc
 	syncLoss    *prometheus.Desc
+	undetected  *prometheus.Desc
 	ccErr       *prometheus.Desc
 	patLastSeen *prometheus.Desc
 	pmtLastSeen *prometheus.Desc
@@ -70,7 +71,8 @@ func New(src Source, staleTimeout time.Duration, nowFn func() time.Time) *Collec
 		bytes:       desc("received_bytes_total", "Total bytes received."),
 		datagrams:   desc("received_datagrams_total", "Total UDP datagrams received."),
 		tsPkts:      desc("ts_packets_total", "Total 188-byte TS packets parsed."),
-		syncLoss:    desc("ts_sync_loss_total", "TS sync-byte alignment losses."),
+		syncLoss:    desc("ts_sync_loss_total", "TS sync-byte alignment losses within a recognized datagram."),
+		undetected:  desc("undetected_datagrams_total", "Datagrams whose framing was neither UDP/TS nor RTP/TS; 0 means every datagram's transport was recognized."),
 		ccErr:       desc("ts_continuity_errors_total", "TS continuity-counter errors (all PIDs)."),
 		patLastSeen: desc("ts_pat_last_seen_timestamp_seconds", "Unix time a CRC-valid PAT was last seen; alert on time()-this (TR 101 290)."),
 		pmtLastSeen: desc("ts_pmt_last_seen_timestamp_seconds", "Unix time the oldest tracked PMT was last seen; alert on time()-this (TR 101 290)."),
@@ -118,6 +120,7 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 		ct(c.datagrams, snap.Datagrams)
 		ct(c.tsPkts, snap.TSPackets)
 		ct(c.syncLoss, snap.SyncLoss)
+		ct(c.undetected, snap.UndetectedDatagrams)
 		ct(c.ccErr, snap.ContinuityErrors)
 		// Freshness timestamps: emit only once seen (0 => never), so a stream that
 		// has not yet produced a PAT/PMT has no series rather than a 1970 epoch

@@ -114,6 +114,24 @@ groups:
             Continuity-counter errors while up — packet loss or corruption on
             the path. Cross-check multiroom:rx_drops:rate5m to rule out the probe.
 
+      # Datagrams arriving but their framing is neither UDP/TS nor RTP/TS, so
+      # nothing is parsed. Distinct from continuity errors (which need framing to
+      # have worked first): this means the transport itself is unrecognized — an
+      # RTP payload type/header the probe cannot parse, or a non-TS stream on the
+      # group. Gated on stream_up so a full outage pages as Down, not this.
+      - alert: MultiroomUndetectedFraming
+        expr: |
+          rate(multiroom_undetected_datagrams_total[5m]) > 0
+          and on (name, channel) multiroom_stream_up == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'Unrecognized framing on {{ $labels.channel }} ({{ $value | printf "%.2f" }}/s)'
+          description: >-
+            Datagrams are arriving but are neither UDP/TS nor RTP/TS, so none are
+            parsed — check the source transport and payload type for this group.
+
       # PSI not refreshing while up: PAT or PMT last seen more than 2s ago on a
       # live stream, not a full outage. The threshold lives here (not the binary)
       # because the exporter publishes freshness timestamps, not a timeout count.

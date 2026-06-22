@@ -64,7 +64,10 @@ func (p *Parser) Feed(now time.Time, dg []byte) {
 
 	tr, off, hdr, ok := Detect(dg)
 	if !ok {
-		p.stats.SyncLoss.Add(1)
+		// Framing not recognized as UDP/TS or RTP/TS. Distinct from the
+		// mid-datagram TS_sync_loss tracked in walkTS: this whole datagram could
+		// not be classified, so none of it is parsed.
+		p.stats.UndetectedDatagrams.Add(1)
 		return
 	}
 	p.stats.SetTransport(tr)
