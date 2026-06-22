@@ -24,6 +24,16 @@ type Parser struct {
 	prevTS     uint32
 	jitter     float64 // RFC 3550 interarrival jitter, seconds
 
+	// Inter-arrival jitter, computed from kernel receive timestamps for every
+	// transport (RTP jitter above needs media timestamps; UDP/TS has none). Gives
+	// plain UDP streams a timing signal: prevGap is the previous datagram spacing,
+	// arrJitter the EWMA of its variation, in seconds.
+	arrInit   bool
+	gapInit   bool
+	prevArrAt time.Time
+	prevGap   float64
+	arrJitter float64
+
 	// Table-tracking state, touched only on PUSI packets (cold path). pmtPIDs is
 	// the set advertised by the latest valid PAT; lastPMT is each tracked PMT's
 	// last-seen time. The oldest lastPMT is published to Stats so PromQL, not the
@@ -43,6 +53,9 @@ func (p *Parser) ResetLink() {
 	p.rtpInit = false
 	p.jitterInit = false
 	p.jitter = 0
+	p.arrInit = false
+	p.gapInit = false
+	p.arrJitter = 0
 }
 
 // NewParser returns a parser writing into st.
@@ -61,6 +74,7 @@ func (p *Parser) Feed(now time.Time, dg []byte) {
 	p.stats.Datagrams.Add(1)
 	p.stats.Bytes.Add(uint64(len(dg)))
 	p.stats.SetLastPacketUnixNano(now.UnixNano())
+	p.feedArrival(now)
 
 	tr, off, hdr, ok := Detect(dg)
 	if !ok {
@@ -75,6 +89,34 @@ func (p *Parser) Feed(now time.Time, dg []byte) {
 		p.feedRTP(now, hdr)
 	}
 	p.walkTS(now, dg[off:])
+}
+
+// feedArrival tracks inter-arrival jitter from kernel receive timestamps,
+// independent of transport or framing so even a UDP stream (which has no media
+// timestamp) gets a timing signal. It mirrors the RFC 3550 §6.4.1 EWMA but on
+// the variation of datagram spacing rather than media-clock delay: the first
+// datagram seeds arrival, the second seeds the gap, the third onward updates the
+// jitter. Two datagrams in one burst read a small gap; a stall reads a large one.
+func (p *Parser) feedArrival(now time.Time) {
+	if !p.arrInit {
+		p.arrInit = true
+		p.prevArrAt = now
+		return
+	}
+	gap := now.Sub(p.prevArrAt).Seconds()
+	p.prevArrAt = now
+	if !p.gapInit {
+		p.gapInit = true
+		p.prevGap = gap
+		return
+	}
+	d := gap - p.prevGap
+	if d < 0 {
+		d = -d
+	}
+	p.prevGap = gap
+	p.arrJitter += (d - p.arrJitter) / 16
+	p.stats.SetArrivalJitterNanos(uint64(p.arrJitter * float64(time.Second)))
 }
 
 // walkTS iterates 188-byte TS packets, flagging sync loss on misalignment.
@@ -96,6 +138,14 @@ func (p *Parser) walkTS(now time.Time, b []byte) {
 func (p *Parser) parsePacket(now time.Time, pkt []byte) {
 	p.stats.TSPackets.Add(1)
 
+	// transport_error_indicator: an upstream demod flagged uncorrectable errors.
+	// The packet's contents are unreliable, so count it and skip parsing rather
+	// than let a corrupt header pollute per-PID continuity state.
+	if pkt[1]&0x80 != 0 {
+		p.stats.TransportErrors.Add(1)
+		return
+	}
+
 	pid := uint16(pkt[1]&0x1f)<<8 | uint16(pkt[2])
 	tsc := (pkt[3] >> 6) & 0x03
 	afc := (pkt[3] >> 4) & 0x03
@@ -106,6 +156,7 @@ func (p *Parser) parsePacket(now time.Time, pkt []byte) {
 		p.stats.SetScrambled(true)
 	}
 	if pid == nullPID {
+		p.stats.NullPackets.Add(1)
 		return
 	}
 	// afc == 0x00 is a reserved/illegal adaptation_field_control value. Such a
@@ -128,6 +179,10 @@ func (p *Parser) checkContinuity(pid uint16, cc uint8, hasPayload bool, afc uint
 		if len(pkt) > 5 && pkt[4] > 0 {
 			discontinuity = pkt[5]&0x80 != 0 // discontinuity_indicator
 		}
+	}
+
+	if discontinuity {
+		p.stats.Discontinuities.Add(1)
 	}
 
 	last, seen := p.lastCC[pid]

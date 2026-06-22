@@ -80,6 +80,52 @@ tests:
               summary: 'TS continuity errors on Up (2.00/s)'
               description: 'Continuity-counter errors while up — packet loss or corruption on the path. Cross-check multiroom:rx_drops:rate5m to rule out the probe.'
 
+  # ---- Upstream transport errors (TEI) gated on stream_up ----
+  - name: transport errors while up
+    interval: 1m
+    input_series:
+      # 120/min = 2/s, above the 1/s threshold, while up: must fire.
+      - series: 'multiroom_ts_transport_errors_total{name="ch1",channel="Up"}'
+        values: '0+120x10'
+      - series: 'multiroom_stream_up{name="ch1",channel="Up"}'
+        values: '1x10'
+      # Same rate but down: suppressed (paged as Down).
+      - series: 'multiroom_ts_transport_errors_total{name="ch2",channel="Down"}'
+        values: '0+120x10'
+      - series: 'multiroom_stream_up{name="ch2",channel="Down"}'
+        values: '0x10'
+    alert_rule_test:
+      - alertname: MultiroomTransportErrors
+        eval_time: 8m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              name: ch1
+              channel: Up
+            exp_annotations:
+              summary: 'Upstream transport errors on Up (2.00/s)'
+              description: 'TS packets carry transport_error_indicator — an upstream demod flagged uncorrectable errors. The fault is at or upstream of the source, not on the local multicast path.'
+
+  # ---- Arrival jitter high gated on stream_up ----
+  - name: arrival jitter high while up
+    interval: 1m
+    input_series:
+      - series: 'multiroom_arrival_jitter_seconds{name="ch1",channel="Up"}'
+        values: '0.08x10'
+      - series: 'multiroom_stream_up{name="ch1",channel="Up"}'
+        values: '1x10'
+    alert_rule_test:
+      - alertname: MultiroomArrivalJitterHigh
+        eval_time: 8m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              name: ch1
+              channel: Up
+            exp_annotations:
+              summary: 'Arrival jitter > 50ms on Up (0.080s)'
+              description: 'High inter-arrival jitter from kernel timestamps — bursty delivery or source stalls. Sustained jitter stresses STB buffering and can precede visible stutter even while packet loss stays zero.'
+
   # ---- Undetected framing gated on stream_up ----
   - name: undetected framing while up
     interval: 1m

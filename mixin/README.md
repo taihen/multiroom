@@ -82,6 +82,22 @@ incorrectly. The rules exist to get them right once:
   stream on the group) — so this is caught directly instead of being inferred
   from a flat sync-loss counter.
 
+- **Source faults are separated from path faults.** `ts_transport_errors_total`
+  counts packets whose transport_error_indicator an upstream demod set (TR 101
+  290 P1) — a degraded feed at or upstream of the source —while
+  `ts_continuity_errors_total` is loss on the local multicast path.
+  `MultiroomTransportErrors` and `MultiroomContinuityErrors` therefore page with
+  different root causes. `ts_null_packets_total` (stuffing) and
+  `ts_discontinuities_total` (signalled splice/restart) are exposed for the
+  dashboard but not alerted on: a rising null ratio is a quality signal, and
+  discontinuities are often legitimate.
+
+- **Arrival jitter covers every transport.** `rtp_jitter_seconds` needs RTP media
+  timestamps, so plain UDP streams have no media-clock jitter.
+  `arrival_jitter_seconds` is derived from kernel receive timestamps and so
+  exists for UDP and RTP alike; `MultiroomArrivalJitterHigh` gives UDP channels a
+  timing alert they otherwise could not have.
+
 - **RTP series are RTP-only.** `rtp_*` metrics exist only when the stream is RTP,
   and the rules compare the series directly, which naturally selects only RTP
   streams (UDP streams have no such series to match).
@@ -96,6 +112,8 @@ Thresholds are deliberately conservative defaults. Adjust per deployment:
 | Alert | Default | Knob |
 |-------|---------|------|
 | `MultiroomContinuityErrors` | `> 1` err/s for 5m | path quality tolerance |
+| `MultiroomTransportErrors` | `> 1` err/s for 5m | upstream-feed error tolerance |
+| `MultiroomArrivalJitterHigh` | `> 0.05` s for 5m | delivery burstiness headroom |
 | `MultiroomUndetectedFraming` | `> 0` /s for 5m | any unrecognized framing is a fault |
 | `MultiroomMembershipFlapping` | `>= 3` rejoins / 15m | flap sensitivity |
 | `MultiroomRTPJitterHigh` | `> 0.05` s for 5m | STB buffer headroom |

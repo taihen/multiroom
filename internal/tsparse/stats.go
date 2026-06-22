@@ -17,17 +17,31 @@ type Stats struct {
 	// than that fact being inferred from SyncLoss happening to be 0.
 	UndetectedDatagrams atomic.Uint64
 	ContinuityErrors    atomic.Uint64
-	CRCErrors           atomic.Uint64
-	JoinErrors          atomic.Uint64
-	Rejoins             atomic.Uint64
-	KernelRxDrops       atomic.Uint64
-	RTPLost             atomic.Uint64
-	RTPReorder          atomic.Uint64
+	// TransportErrors counts TS packets with the transport_error_indicator set
+	// (TR 101 290 P1 1.2): an upstream demod/IRD flagged uncorrectable errors
+	// before the datagram reached this probe, so it distinguishes a degraded
+	// source feed from loss on the local multicast path.
+	TransportErrors atomic.Uint64
+	// NullPackets counts null-PID (0x1FFF) stuffing packets. A rising null ratio
+	// means the encoder shed real bitrate (a quality drop) without losing
+	// packets, which continuity/CRC errors do not reveal.
+	NullPackets atomic.Uint64
+	// Discontinuities counts adaptation-field discontinuity_indicator occurrences
+	// (encoder splice/restart, PCR reset). These legitimately suppress a
+	// continuity error, so counting them keeps that event visible.
+	Discontinuities atomic.Uint64
+	CRCErrors       atomic.Uint64
+	JoinErrors      atomic.Uint64
+	Rejoins         atomic.Uint64
+	KernelRxDrops   atomic.Uint64
+	RTPLost         atomic.Uint64
+	RTPReorder      atomic.Uint64
 
 	scrambled          atomic.Bool
 	transport          atomic.Int32
 	lastPacketUnixNano atomic.Int64
-	rtpJitterNanos     atomic.Uint64 // jitter expressed in nanoseconds
+	rtpJitterNanos     atomic.Uint64 // RFC 3550 media-clock jitter (RTP only), ns
+	arrivalJitterNanos atomic.Uint64 // EWMA inter-arrival jitter, all transports, ns
 
 	// PSI freshness, exposed as raw timestamps. The exporter no longer derives
 	// PAT/PMT *timeouts* itself (that was a fixed-cadence background counter):
@@ -51,6 +65,9 @@ func (s *Stats) SetLastPacketUnixNano(n int64) { s.lastPacketUnixNano.Store(n) }
 // SetRTPJitterNanos records the most recent RFC 3550 jitter sample (ns).
 func (s *Stats) SetRTPJitterNanos(v uint64) { s.rtpJitterNanos.Store(v) }
 
+// SetArrivalJitterNanos records the most recent inter-arrival jitter EWMA (ns).
+func (s *Stats) SetArrivalJitterNanos(v uint64) { s.arrivalJitterNanos.Store(v) }
+
 // SetPATLastSeen records when a CRC-valid PAT was last observed (Unix nanos).
 func (s *Stats) SetPATLastSeen(n int64) { s.patLastSeenUnixNano.Store(n) }
 
@@ -66,6 +83,9 @@ type Snapshot struct {
 	SyncLoss            uint64
 	UndetectedDatagrams uint64
 	ContinuityErrors    uint64
+	TransportErrors     uint64
+	NullPackets         uint64
+	Discontinuities     uint64
 	CRCErrors           uint64
 	JoinErrors          uint64
 	Rejoins             uint64
@@ -76,6 +96,7 @@ type Snapshot struct {
 	Transport           Transport
 	LastPacketUnixNano  int64
 	RTPJitterNanos      uint64
+	ArrivalJitterNanos  uint64
 	PATLastSeenUnixNano int64
 	PMTLastSeenUnixNano int64
 }
@@ -89,6 +110,9 @@ func (s *Stats) Snapshot() Snapshot {
 		SyncLoss:            s.SyncLoss.Load(),
 		UndetectedDatagrams: s.UndetectedDatagrams.Load(),
 		ContinuityErrors:    s.ContinuityErrors.Load(),
+		TransportErrors:     s.TransportErrors.Load(),
+		NullPackets:         s.NullPackets.Load(),
+		Discontinuities:     s.Discontinuities.Load(),
 		CRCErrors:           s.CRCErrors.Load(),
 		JoinErrors:          s.JoinErrors.Load(),
 		Rejoins:             s.Rejoins.Load(),
@@ -99,6 +123,7 @@ func (s *Stats) Snapshot() Snapshot {
 		Transport:           Transport(s.transport.Load()),
 		LastPacketUnixNano:  s.lastPacketUnixNano.Load(),
 		RTPJitterNanos:      s.rtpJitterNanos.Load(),
+		ArrivalJitterNanos:  s.arrivalJitterNanos.Load(),
 		PATLastSeenUnixNano: s.patLastSeenUnixNano.Load(),
 		PMTLastSeenUnixNano: s.pmtLastSeenUnixNano.Load(),
 	}

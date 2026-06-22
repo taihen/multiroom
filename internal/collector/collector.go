@@ -40,6 +40,9 @@ type Collector struct {
 	syncLoss    *prometheus.Desc
 	undetected  *prometheus.Desc
 	ccErr       *prometheus.Desc
+	teiErr      *prometheus.Desc
+	nullPkts    *prometheus.Desc
+	discont     *prometheus.Desc
 	patLastSeen *prometheus.Desc
 	pmtLastSeen *prometheus.Desc
 	crcErr      *prometheus.Desc
@@ -50,6 +53,7 @@ type Collector struct {
 	rtpLost     *prometheus.Desc
 	rtpReord    *prometheus.Desc
 	rtpJitter   *prometheus.Desc
+	arrJitter   *prometheus.Desc
 	transport   *prometheus.Desc
 }
 
@@ -74,6 +78,9 @@ func New(src Source, staleTimeout time.Duration, nowFn func() time.Time) *Collec
 		syncLoss:    desc("ts_sync_loss_total", "TS sync-byte alignment losses within a recognized datagram."),
 		undetected:  desc("undetected_datagrams_total", "Datagrams whose framing was neither UDP/TS nor RTP/TS; 0 means every datagram's transport was recognized."),
 		ccErr:       desc("ts_continuity_errors_total", "TS continuity-counter errors (all PIDs)."),
+		teiErr:      desc("ts_transport_errors_total", "TS packets with transport_error_indicator set; an upstream demod flagged uncorrectable errors (TR 101 290 P1)."),
+		nullPkts:    desc("ts_null_packets_total", "Null-PID (0x1FFF) stuffing packets; a rising ratio to ts_packets_total signals an encoder bitrate drop."),
+		discont:     desc("ts_discontinuities_total", "Adaptation-field discontinuity_indicator occurrences (encoder splice/restart, PCR reset)."),
 		patLastSeen: desc("ts_pat_last_seen_timestamp_seconds", "Unix time a CRC-valid PAT was last seen; alert on time()-this (TR 101 290)."),
 		pmtLastSeen: desc("ts_pmt_last_seen_timestamp_seconds", "Unix time the oldest tracked PMT was last seen; alert on time()-this (TR 101 290)."),
 		crcErr:      desc("ts_crc_errors_total", "PSI section CRC_32 failures (TR 101 290)."),
@@ -83,7 +90,8 @@ func New(src Source, staleTimeout time.Duration, nowFn func() time.Time) *Collec
 		rejoins:     desc("stream_rejoins_total", "Forced multicast re-joins after datagram silence (membership recovery)."),
 		rtpLost:     desc("rtp_packets_lost_total", "RTP packets lost (sequence gaps)."),
 		rtpReord:    desc("rtp_reorder_total", "RTP packets received out of order."),
-		rtpJitter:   desc("rtp_jitter_seconds", "RFC 3550 interarrival jitter, seconds."),
+		rtpJitter:   desc("rtp_jitter_seconds", "RFC 3550 media-clock interarrival jitter, seconds (RTP only)."),
+		arrJitter:   desc("arrival_jitter_seconds", "EWMA inter-arrival jitter from kernel receive timestamps, seconds (all transports, incl. plain UDP)."),
 		transport:   desc("transport_info", "Detected transport (value always 1).", "type"),
 	}
 }
@@ -122,6 +130,12 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 		ct(c.syncLoss, snap.SyncLoss)
 		ct(c.undetected, snap.UndetectedDatagrams)
 		ct(c.ccErr, snap.ContinuityErrors)
+		ct(c.teiErr, snap.TransportErrors)
+		ct(c.nullPkts, snap.NullPackets)
+		ct(c.discont, snap.Discontinuities)
+		// Arrival jitter is derived from kernel receive timestamps and so exists
+		// for every transport, unlike rtp_jitter_seconds (media-clock, RTP only).
+		g(c.arrJitter, float64(snap.ArrivalJitterNanos)/1e9)
 		// Freshness timestamps: emit only once seen (0 => never), so a stream that
 		// has not yet produced a PAT/PMT has no series rather than a 1970 epoch
 		// that would read as infinitely stale.

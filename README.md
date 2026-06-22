@@ -112,15 +112,20 @@ friendly `channel_label`).
 | `multiroom_received_datagrams_total` | counter | UDP packets received |
 | `multiroom_transport_info{type}` | gauge | Always 1. `type` is `udp` or `rtp` |
 | `multiroom_ts_packets_total` | counter | 188-byte TS packets parsed |
-| `multiroom_ts_sync_loss_total` | counter | Times the packet alignment was lost |
+| `multiroom_ts_sync_loss_total` | counter | TS alignment lost within a recognized datagram |
+| `multiroom_undetected_datagrams_total` | counter | Datagrams that were neither UDP/TS nor RTP/TS; 0 means every datagram's transport was recognized |
 | `multiroom_ts_continuity_errors_total` | counter | Continuity-counter errors (across all PIDs) |
+| `multiroom_ts_transport_errors_total` | counter | Packets with transport_error_indicator set; an upstream demod flagged uncorrectable errors (TR 101 290 P1) |
+| `multiroom_ts_null_packets_total` | counter | Null-PID (0x1FFF) stuffing packets; rising ratio to `ts_packets_total` signals an encoder bitrate drop |
+| `multiroom_ts_discontinuities_total` | counter | Signalled adaptation-field discontinuities (encoder splice/restart, PCR reset) |
 | `multiroom_ts_pat_last_seen_timestamp_seconds` | gauge | When a valid PAT table was last seen. Alert on `time() - this` |
 | `multiroom_ts_pmt_last_seen_timestamp_seconds` | gauge | When the oldest tracked PMT table was last seen. Alert on `time() - this` |
 | `multiroom_ts_crc_errors_total` | counter | Table checksum (CRC_32) failures |
 | `multiroom_ts_scrambled` | gauge | 1 if scrambled (encrypted) packets were seen |
 | `multiroom_rtp_packets_lost_total` | counter | Lost packets, from sequence gaps (RTP only) |
 | `multiroom_rtp_reorder_total` | counter | Out-of-order packets (RTP only) |
-| `multiroom_rtp_jitter_seconds` | gauge | Arrival jitter, RFC 3550 (RTP only) |
+| `multiroom_rtp_jitter_seconds` | gauge | Media-clock interarrival jitter, RFC 3550 (RTP only) |
+| `multiroom_arrival_jitter_seconds` | gauge | Inter-arrival jitter from kernel receive timestamps (all transports, incl. UDP) |
 | `multiroom_kernel_rx_drops_total` | counter | Packets the OS dropped because the buffer was full |
 | `multiroom_stream_join_errors_total` | counter | Failed attempts to join a channel |
 | `multiroom_stream_rejoins_total` | counter | Re-joins forced after `rejoin_after` of silence |

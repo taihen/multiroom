@@ -177,15 +177,14 @@
       ]
     },
     {
-      "title": "RTP jitter (RFC 3550)",
+      "title": "Jitter (RTP media-clock & arrival)",
       "type": "timeseries",
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
-      "description": "RTP streams only. Plain UDP/TS has no sequence numbers, so jitter is unmeasurable and this stays empty for UDP channels (transport = udp).",
+      "description": "Two jitter signals. RTP media-clock jitter (RFC 3550) exists only for RTP streams. Arrival jitter is derived from kernel receive timestamps and exists for every transport, so plain UDP/TS channels (which have no sequence numbers) still get a timing signal — rising arrival jitter flags bursty delivery or source stalls before they become packet loss.",
       "fieldConfig": {
         "defaults": {
           "unit": "s",
-          "noValue": "N/A — RTP streams only",
           "custom": { "fillOpacity": 10 },
           "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 0.05 }] }
         }
@@ -194,8 +193,14 @@
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
           "expr": "multiroom_rtp_jitter_seconds{name=~\"$name\", instance=~\"$instance\"}",
-          "legendFormat": "{{channel}} · {{instance}}",
+          "legendFormat": "RTP {{channel}} · {{instance}}",
           "refId": "A"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "multiroom_arrival_jitter_seconds{name=~\"$name\", instance=~\"$instance\"}",
+          "legendFormat": "arrival {{channel}} · {{instance}}",
+          "refId": "B"
         }
       ]
     },
@@ -334,6 +339,50 @@
           "expr": "rate(multiroom_undetected_datagrams_total{name=~\"$name\", instance=~\"$instance\"}[5m])",
           "legendFormat": "undetected {{channel}} · {{instance}}",
           "refId": "B"
+        }
+      ]
+    },
+    {
+      "title": "TS errors (transport / continuity / discontinuity)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 28 },
+      "description": "Transport errors = upstream demod flagged uncorrectable errors before the probe (TR 101 290 P1, transport_error_indicator) — a degraded SOURCE feed, distinct from local-path loss. Continuity errors = packet loss/corruption on the path. Discontinuities = signalled encoder splice/restart/PCR reset (informational, not necessarily a fault).",
+      "fieldConfig": { "defaults": { "unit": "errps", "custom": { "fillOpacity": 10 } } },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "rate(multiroom_ts_transport_errors_total{name=~\"$name\", instance=~\"$instance\"}[5m])",
+          "legendFormat": "transport {{channel}} · {{instance}}",
+          "refId": "A"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "rate(multiroom_ts_continuity_errors_total{name=~\"$name\", instance=~\"$instance\"}[5m])",
+          "legendFormat": "continuity {{channel}} · {{instance}}",
+          "refId": "B"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "rate(multiroom_ts_discontinuities_total{name=~\"$name\", instance=~\"$instance\"}[5m])",
+          "legendFormat": "discontinuity {{channel}} · {{instance}}",
+          "refId": "C"
+        }
+      ]
+    },
+    {
+      "title": "Null-packet ratio (encoder bitrate headroom)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 36 },
+      "description": "Fraction of TS packets that are null (0x1FFF) stuffing. A jump means the encoder shed real bitrate (a picture-quality drop) while still filling the mux — invisible to loss/CRC metrics. A sustained value near 1 means almost no program content is flowing.",
+      "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1, "custom": { "fillOpacity": 10 } } },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "rate(multiroom_ts_null_packets_total{name=~\"$name\", instance=~\"$instance\"}[5m]) / clamp_min(rate(multiroom_ts_packets_total{name=~\"$name\", instance=~\"$instance\"}[5m]), 1)",
+          "legendFormat": "{{channel}} · {{instance}}",
+          "refId": "A"
         }
       ]
     }
