@@ -79,18 +79,23 @@ func (r *Reader) dial(ctx context.Context) (packetSource, error) {
 	var ovflErr, tsErr error
 	lc := net.ListenConfig{Control: func(_, _ string, c syscall.RawConn) error {
 		return c.Control(func(fd uintptr) {
+			// SO_REUSEADDR (NOT SO_REUSEPORT) lets several streams share a UDP port
+			// — the IPTV norm — and lets two readers watch the same group+port (an
+			// ASM and an SSM view). SO_REUSEPORT must NOT be used here: it hashes
+			// each datagram to ONE socket in the same-port group by 4-tuple,
+			// independent of multicast membership, so a channel's flow lands on a
+			// socket that joined a different group and (with IP_MULTICAST_ALL=0) is
+			// dropped — starving that reader and flapping as rejoin churn reshuffles
+			// the hash. SO_REUSEADDR has no such load-balancing: every joined socket
+			// receives its group's datagrams.
 			_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_REUSEADDR, 1)
-			// Allow two readers on the same group+port (e.g. an ASM and an SSM
-			// view of one channel) to coexist.
-			_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_REUSEPORT, 1)
 			// IP_MULTICAST_ALL defaults to 1, which delivers to a wildcard-bound
 			// socket EVERY group joined anywhere in the process, not just the group
-			// this socket joined. With several streams sharing a port (the IPTV
-			// norm) that cross-delivers every channel's datagrams to every reader
-			// and conflates the metrics. Set it to 0 so the kernel delivers only
-			// the group this socket explicitly joined below. This — not the bind
-			// address — is what isolates the streams: a udp4 multicast ListenPacket
-			// binds to 0.0.0.0:port regardless of the address passed.
+			// this socket joined (a udp4 multicast ListenPacket binds to 0.0.0.0:port
+			// regardless of the address passed). With several streams sharing a port
+			// that cross-delivers every channel to every reader and conflates the
+			// metrics. Set it to 0 so the kernel delivers only the group this socket
+			// explicitly joined below.
 			_ = unix.SetsockoptInt(int(fd), unix.IPPROTO_IP, unix.IP_MULTICAST_ALL, 0)
 			_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_RCVBUF, rcvBufBytes)
 			// SO_RXQ_OVFL backs kernel_rx_drops_total; if it fails to enable,
