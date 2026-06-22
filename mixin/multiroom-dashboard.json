@@ -404,6 +404,22 @@
           "refId": "A"
         }
       ]
+    },
+    {
+      "title": "Components tracked (video/audio PIDs in PMT)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 36 },
+      "description": "Count of continuous (video/audio) elementary PIDs the current PMT advertises. A step down means a component was removed from the PMT (lineup or encoder change); pairs with MultiroomComponentLoss, which catches a still-advertised PID going silent.",
+      "fieldConfig": { "defaults": { "unit": "short", "min": 0, "custom": { "fillOpacity": 10, "drawStyle": "line", "lineInterpolation": "stepAfter" } } },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "multiroom_ts_components_tracked{name=~\"$name\", instance=~\"$instance\"}",
+          "legendFormat": "{{channel}} · {{instance}}",
+          "refId": "A"
+        }
+      ]
     }
   ]
 }

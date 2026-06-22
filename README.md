@@ -10,10 +10,12 @@ a permanent, automated stand-in for "let's send a technician to plug in a box
 and see if the picture is fine."
 
 It watches the stream at the packet level only. It does **not** decode the
-picture or sound, so it can't catch a frozen or black screen. It can, though,
-catch the network problems that cause them (missing packets, signal dropouts,
-scrambling), and it's light enough to watch several channels at once on a Pi
-without overheating.
+picture or sound, so it can't judge picture quality (blockiness, or a frozen
+frame that's still being transmitted). It can, though, catch the things that
+take a channel off air — missing packets, signal dropouts, scrambling, encoder
+clock instability, and a video or audio track falling silent while the channel
+still nominally runs — and it's light enough to watch several channels at once
+on a Pi without overheating.
 
 > **New to the terminology?** A quick glossary is at the [bottom of this
 > page](#glossary). Terms like multicast, SSM, and TS packet are explained
@@ -86,13 +88,17 @@ you'll see no data.
 |---|---|
 | **Is the channel live right now?** | `multiroom_stream_up`, plus the time and byte count of the last data seen |
 | **Is the signal clean?** | sync loss, continuity errors, and scrambling counters |
+| **Is the fault upstream or local?** | transport errors (upstream demod flagged it) vs continuity errors / probe rx drops (local path) |
 | **Is the channel's structure intact?** | freshness of the PAT/PMT tables that describe what's in the stream |
-| **Are packets being lost? (RTP streams)** | loss, reordering, and jitter |
+| **Is a video/audio track silent? (black/silent screen)** | per-component PID liveness, even while the tables stay fresh |
+| **Is the timing stable?** | PCR clock jitter, arrival jitter (all transports), plus RTP loss/reorder/jitter |
+| **Has the encoder dropped bitrate?** | null-packet ratio |
 | **Is the probe itself keeping up?** | dropped packets in the receive buffer, failed channel join attempts |
 
 The health checks follow [ETSI TR 101 290](https://www.etsi.org/standards)
-Priority-1, the broadcast industry's baseline for "is this transport stream
-healthy". So the signals map to what monitoring gear in the field already uses.
+Priority-1 (and the key Priority-2 PCR timing checks), the broadcast industry's
+baseline for "is this transport stream healthy", so the signals map to what
+monitoring gear in the field already uses.
 
 The probe reports raw numbers. The thresholds (how stale is too stale, how many
 errors is a problem) live in your Prometheus alert rules, not baked into the
@@ -260,6 +266,13 @@ Tagged releases build the `.deb` package via goreleaser.
 - **RTP**: an optional wrapper around the TS packets that adds a sequence
   number and timestamp, which lets multiroom measure loss, reordering, and
   jitter precisely.
+- **PCR (Program Clock Reference)**: a 27 MHz timestamp the encoder embeds so
+  the receiver can lock its clock. Comparing it against arrival time reveals
+  timing drift (jitter) that predicts stutter before packets are actually lost.
+- **Component / elementary stream**: one track inside a channel — the video, an
+  audio language, subtitles — each on its own PID. A component going silent
+  while the tables stay fresh is the packet-level signature of a black or silent
+  screen.
 
 ## License
 
