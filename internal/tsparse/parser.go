@@ -58,7 +58,26 @@ type Parser struct {
 	prevPCR    uint64
 	prevPCRArr time.Time
 	pcrJitter  float64
+
+	// PSI section reassembly, keyed by PID (PAT 0 and advertised PMT PIDs). A
+	// pay-TV PMT with CA descriptors routinely exceeds one 188-byte TS packet, so
+	// sections are accumulated across packets until section_length bytes are held,
+	// then validated and parsed. Without this a multi-packet PMT is never seen and
+	// its freshness ages forever.
+	psi map[uint16]*psiSection
 }
+
+// psiSection accumulates one PSI section's bytes (from table_id) across the TS
+// packets that carry it. target is the full section length (3 + section_length)
+// once known, 0 while still reading the length field.
+type psiSection struct {
+	buf    []byte
+	target int
+}
+
+// maxPSISection bounds a reassembly buffer. section_length is 12 bits (≤4093),
+// but PAT/PMT stay far below this; the cap guards against a crafted length.
+const maxPSISection = 4096
 
 // ResetLink clears the link-layer parse baseline (per-PID continuity and RTP
 // sequence/jitter state) without touching PSI freshness. A Reader calls it on
@@ -76,6 +95,7 @@ func (p *Parser) ResetLink() {
 	p.arrJitter = 0
 	p.pcrInit = false
 	p.pcrJitter = 0
+	clear(p.psi) // drop any half-assembled section across the reconnect
 }
 
 // NewParser returns a parser writing into st.
@@ -89,6 +109,7 @@ func NewParser(st *Stats) *Parser {
 		componentOwner: make(map[uint16]uint16),
 		lastComponent:  make(map[uint16]time.Time),
 		pcrPID:         nullPID, // none until a PMT names one
+		psi:            make(map[uint16]*psiSection),
 	}
 }
 
@@ -205,7 +226,11 @@ func (p *Parser) parsePacket(now time.Time, pkt []byte) {
 		p.lastComponent[pid] = now
 		p.publishComponents()
 	}
-	p.checkTables(now, pid, pkt)
+	// PAT (PID 0) and advertised PMT PIDs carry PSI sections that may span several
+	// TS packets; route them to the reassembler. Other PIDs are never PSI.
+	if pid == 0x0000 || p.pmtPIDs[pid] {
+		p.assemblePSI(now, pid, pkt)
+	}
 }
 
 // checkContinuity implements TR 101 290 continuity_count_error.
@@ -260,76 +285,103 @@ func (p *Parser) checkContinuity(pid uint16, cc uint8, hasPayload bool, afc uint
 	}
 }
 
-// checkTables records PAT/PMT freshness. PAT (PID 0) advertises every program's
-// PMT PID; PMT packets on those PIDs refresh their own last-seen time. Section
-// parsing is intentionally minimal — presence/freshness is what TR 101 290 P1
-// needs — but the PAT program loop follows the real PSI byte layout so it works
-// against broadcast tables, not just synthetic fixtures.
+// assemblePSI reassembles a PAT/PMT section, which may span several TS packets
+// (a pay-TV PMT with CA descriptors routinely exceeds one 188-byte packet), and
+// hands each complete, length-bounded section to parseSection. Called only for
+// PID 0 and advertised PMT PIDs.
 //
-// The last-seen times are published to Stats as raw timestamps
-// (pat/pmt_last_seen_timestamp_seconds); the exporter does NOT decide staleness.
-// PromQL/alert rules compare against time(), so the timeout threshold lives in
-// the rules, not the binary, and a stale table reads identically whether the
-// stream is degraded or fully down.
-//
-// Every section is CRC_32-validated before its contents are trusted. The probe
-// exists to watch impaired streams, so corrupt PAT/PMT packets are expected;
-// without the check a single garbled PAT injects bogus PMT PIDs that then read
-// stale forever and leak into the tracking maps. A failed CRC increments
-// ts_crc_errors_total (TR 101 290 CRC_error) and the section is dropped. The
-// PMT-PID set is rebuilt from each valid PAT, so a lineup change (or a prior bad
-// insert) prunes stale PIDs instead of accumulating them.
-//
-// Assumes a single-section PAT/PMT carried within one TS packet (the SPTS/IPTV
-// norm); a multi-packet section cannot be CRC-validated here and is skipped
-// rather than trusted. PMT detection depends on a well-formed PAT advertising
-// the PMT PID; PMT sections on PIDs not listed in the PAT are not tracked.
-func (p *Parser) checkTables(now time.Time, pid uint16, pkt []byte) {
+// A PUSI packet starts a fresh section at pointer_field; continuation packets
+// (PUSI clear) append payload. Once section_length is known the section is held
+// until that many bytes arrive. A crafted/garbled length is bounded by
+// maxPSISection. The buffer is dropped on a socket reconnect (ResetLink) so a
+// half-assembled section never straddles the gap.
+func (p *Parser) assemblePSI(now time.Time, pid uint16, pkt []byte) {
+	afc := (pkt[3] >> 4) & 0x03
+	if afc == 0x00 || afc == 0x02 {
+		return // no payload to carry section bytes
+	}
+	payStart := 4
+	if afc == 0x03 { // adaptation field precedes the payload
+		payStart = 5 + int(pkt[4])
+		if payStart >= len(pkt) {
+			return
+		}
+	}
+	data := pkt[payStart:]
 	pusi := pkt[1]&0x40 != 0
-	if !pusi {
-		return
-	}
-	ptr := int(pkt[4])
-	tidIdx := 5 + ptr
-	if tidIdx+3 > len(pkt) {
-		return
-	}
-	tableID := pkt[tidIdx]
 
-	// Only PAT (PID 0, table 0x00) and PMT (an advertised PID, table 0x02) are
-	// sections we track. Any other PUSI packet — e.g. a PES start on a video PID,
-	// where pkt[4] is not a pointer_field — must be left untouched and never
-	// CRC-validated, or it would be miscounted as a CRC error.
+	a := p.psi[pid]
+	if pusi {
+		if len(data) < 1 {
+			return
+		}
+		start := 1 + int(data[0]) // skip pointer_field to the section start
+		if start >= len(data) {
+			return
+		}
+		a = &psiSection{}
+		p.psi[pid] = a
+		a.buf = append(a.buf, data[start:]...)
+	} else {
+		if a == nil {
+			return // continuation with no section in progress
+		}
+		a.buf = append(a.buf, data...)
+	}
+
+	if a.target == 0 {
+		if len(a.buf) < 3 {
+			return // section_length not yet present
+		}
+		secLen := int(a.buf[1]&0x0f)<<8 | int(a.buf[2])
+		if secLen < 4 || 3+secLen > maxPSISection {
+			p.psi[pid] = nil // invalid length: abandon this section
+			return
+		}
+		a.target = 3 + secLen
+	}
+	if len(a.buf) < a.target {
+		return // more packets needed
+	}
+	section := a.buf[:a.target]
+	p.psi[pid] = nil
+	p.parseSection(now, pid, section)
+}
+
+// parseSection validates and parses a complete PSI section. section[0] is the
+// table_id and the final 4 bytes are the CRC_32. Only PAT (PID 0) and PMT (an
+// advertised PID) are handled; any other section is ignored without touching the
+// CRC counter (a PES start misrouted here must not count as a CRC error).
+//
+// Freshness is published as raw timestamps (pat/pmt_last_seen_timestamp_seconds);
+// staleness is decided by PromQL, not the binary. Each section is CRC_32-checked
+// before its contents are trusted — corrupt tables are expected on an impaired
+// stream, so a failed CRC increments ts_crc_errors_total and the section is
+// dropped. The PMT-PID set is rebuilt from each valid PAT, pruning a dropped
+// program's PMT and its components.
+func (p *Parser) parseSection(now time.Time, pid uint16, section []byte) {
+	tableID := section[0]
 	isPAT := pid == 0x0000 && tableID == 0x00
 	isPMT := tableID == 0x02 && p.pmtPIDs[pid]
 	if !isPAT && !isPMT {
 		return
 	}
-
-	// Section layout from tidIdx (table_id): +1..+2 section_length (low 12 bits),
-	// then section_length bytes ending with a 4-byte CRC_32.
-	secLen := int(pkt[tidIdx+1]&0x0f)<<8 | int(pkt[tidIdx+2])
-	secEnd := tidIdx + 3 + secLen
-	if secLen < 4 || secEnd > len(pkt) {
-		return // truncated or multi-packet section: cannot validate, do not trust
-	}
-	if mpegCRC32(pkt[tidIdx:secEnd]) != 0 {
+	if mpegCRC32(section) != 0 {
 		p.stats.CRCErrors.Add(1)
 		return
 	}
 
 	if isPAT {
 		p.stats.SetPATLastSeen(now.UnixNano())
-		// Program entries are 4 bytes each from +8, ending before the 4-byte
-		// CRC_32: program_number (2B) + program_map_PID (13 bits in the low part
-		// of the next 2B). Rebuild the tracked set from this authoritative PAT.
+		// Program entries are 4 bytes each from offset 8, ending before the 4-byte
+		// CRC_32: program_number (2B) + program_map_PID (13 bits of the next 2B).
 		next := make(map[uint16]bool)
-		for i := tidIdx + 8; i+4 <= secEnd-4; i += 4 {
-			programNumber := uint16(pkt[i])<<8 | uint16(pkt[i+1])
+		for i := 8; i+4 <= len(section)-4; i += 4 {
+			programNumber := uint16(section[i])<<8 | uint16(section[i+1])
 			if programNumber == 0 {
 				continue // network_PID (NIT), not a PMT
 			}
-			pmtPID := uint16(pkt[i+2]&0x1f)<<8 | uint16(pkt[i+3])
+			pmtPID := uint16(section[i+2]&0x1f)<<8 | uint16(section[i+3])
 			if pmtPID == 0 {
 				continue
 			}
@@ -351,7 +403,7 @@ func (p *Parser) checkTables(now time.Time, pid uint16, pkt []byte) {
 	// isPMT: refresh PMT freshness and rebuild this PMT's component set.
 	p.lastPMT[pid] = now
 	p.publishOldestPMT()
-	p.parsePMTComponents(now, pid, pkt, tidIdx, secEnd)
+	p.parsePMTComponents(now, pid, section)
 }
 
 // dropComponentsOf removes every component advertised by pmtPID from tracking,
@@ -367,27 +419,26 @@ func (p *Parser) dropComponentsOf(pmtPID uint16) {
 }
 
 // parsePMTComponents walks the validated PMT section's elementary-stream loop and
-// rebuilds the set of components owned by this PMT PID. The section is already
-// CRC-checked by the caller, so the bytes are trusted. Layout from tidIdx
-// (table_id): +3..+4 program_number, +5 version, +6/+7 section numbers, +8..+9
-// PCR_PID, +10..+11 program_info_length, then program-info descriptors, then the
-// ES loop of {stream_type(1), elementary_PID(13), ES_info_length(12), descriptors}
-// up to the 4-byte CRC. Only the elementary PIDs (video/audio/data) are tracked —
-// these are what go silent on a black/silent-screen fault.
-func (p *Parser) parsePMTComponents(now time.Time, pmtPID uint16, pkt []byte, tidIdx, secEnd int) {
-	if tidIdx+12 > len(pkt) {
+// rebuilds the set of components owned by this PMT PID. section[0] is the table_id
+// and the section is already CRC-checked. Layout: +3..+4 program_number, +5
+// version, +6/+7 section numbers, +8..+9 PCR_PID, +10..+11 program_info_length,
+// then program-info descriptors, then the ES loop of {stream_type(1),
+// elementary_PID(13), ES_info_length(12), descriptors} up to the 4-byte CRC. Only
+// video/audio PIDs are tracked — these are what go silent on a black-screen fault.
+func (p *Parser) parsePMTComponents(now time.Time, pmtPID uint16, section []byte) {
+	if len(section) < 12 {
 		return
 	}
 	// PCR_PID (13 bits at +8..+9) drives P2 PCR timing. A change of source
 	// (new PMT or program) re-baselines the jitter rather than spiking it.
-	if pcrPID := uint16(pkt[tidIdx+8]&0x1f)<<8 | uint16(pkt[tidIdx+9]); pcrPID != p.pcrPID {
+	if pcrPID := uint16(section[8]&0x1f)<<8 | uint16(section[9]); pcrPID != p.pcrPID {
 		p.pcrPID = pcrPID
 		p.pcrInit = false
 		p.pcrJitter = 0
 	}
-	progInfoLen := int(pkt[tidIdx+10]&0x0f)<<8 | int(pkt[tidIdx+11])
-	i := tidIdx + 12 + progInfoLen
-	esEnd := secEnd - 4 // stop before CRC_32
+	progInfoLen := int(section[10]&0x0f)<<8 | int(section[11])
+	i := 12 + progInfoLen
+	esEnd := len(section) - 4 // stop before CRC_32
 
 	// Rebuild: drop this PMT's prior components, then add the current ones. A
 	// component that disappears here is pruned, so a removed PID stops counting.
@@ -397,9 +448,9 @@ func (p *Parser) parsePMTComponents(now time.Time, pmtPID uint16, pkt []byte, ti
 		}
 	}
 	for i+5 <= esEnd {
-		streamType := pkt[i]
-		esPID := uint16(pkt[i+1]&0x1f)<<8 | uint16(pkt[i+2])
-		esInfoLen := int(pkt[i+3]&0x0f)<<8 | int(pkt[i+4])
+		streamType := section[i]
+		esPID := uint16(section[i+1]&0x1f)<<8 | uint16(section[i+2])
+		esInfoLen := int(section[i+3]&0x0f)<<8 | int(section[i+4])
 		i += 5 + esInfoLen
 		// Only video/audio are continuous; subtitle/teletext/data PIDs (carried as
 		// PES-private stream_type 0x06 etc.) legitimately idle for seconds-to-

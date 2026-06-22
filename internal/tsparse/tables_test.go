@@ -268,6 +268,83 @@ func TestComponentRemovedFromPMTPruned(t *testing.T) {
 	}
 }
 
+// psiSectionPMT builds a full PMT section (table_id..CRC_32) with the given PCR
+// PID and video/audio ES entries, padded with a program-info descriptor of padLen
+// bytes so the section can be made larger than one TS packet.
+func psiSectionPMT(pcrPID uint16, padLen int, esPIDs ...uint16) []byte {
+	body := []byte{0x00, 0x01, 0xC1, 0x00, 0x00} // program_number, version/cur, section numbers
+	body = append(body, 0xE0|byte(pcrPID>>8&0x1f), byte(pcrPID))
+	body = append(body, 0xF0|byte(padLen>>8&0x0f), byte(padLen)) // program_info_length
+	body = append(body, make([]byte, padLen)...)
+	for _, es := range esPIDs {
+		body = append(body, 0x1b, 0xE0|byte(es>>8&0x1f), byte(es), 0xF0, 0x00) // H.264 video
+	}
+	secLen := len(body) + 4 // body + CRC_32
+	sec := []byte{0x02, 0xB0 | byte(secLen>>8&0x0f), byte(secLen)}
+	sec = append(sec, body...)
+	crc := mpegCRC32(sec)
+	return append(sec, byte(crc>>24), byte(crc>>16), byte(crc>>8), byte(crc))
+}
+
+// sectionToTSPackets frames a PSI section onto pid: first packet PUSI with
+// pointer_field 0, the rest continuation, 184 payload bytes each, 0xFF stuffed.
+func sectionToTSPackets(pid uint16, section []byte) [][]byte {
+	payload := append([]byte{0x00}, section...) // pointer_field + section
+	var pkts [][]byte
+	for cc := uint8(0); len(payload) > 0; cc++ {
+		pkt := make([]byte, TSPacketSize)
+		pkt[0] = SyncByte
+		pkt[1] = byte(pid >> 8 & 0x1f)
+		if len(pkts) == 0 {
+			pkt[1] |= 0x40 // PUSI on the first packet only
+		}
+		pkt[2] = byte(pid)
+		pkt[3] = 0x10 | (cc & 0x0f) // payload only, advancing CC
+		n := copy(pkt[4:], payload)
+		for j := 4 + n; j < TSPacketSize; j++ {
+			pkt[j] = 0xFF
+		}
+		payload = payload[n:]
+		pkts = append(pkts, pkt)
+	}
+	return pkts
+}
+
+// A PMT whose section spans more than one TS packet (pay-TV with CA descriptors)
+// must be reassembled, validated and parsed — otherwise its freshness ages
+// forever and its components never register. Reproduces the Polsat HD field bug
+// (228-byte PMT section, two packets).
+func TestPMTMultiPacketReassembled(t *testing.T) {
+	st := &Stats{}
+	p := NewParser(st)
+	now := time.Unix(1_700_000_000, 0)
+	p.Feed(now, udpDatagram(patPacket(0x0100)))
+
+	sec := psiSectionPMT(0x0200, 200, 0x0200, 0x0210) // padded so the section > 184B
+	if len(sec) <= TSPacketSize-4 {
+		t.Fatalf("fixture section %d bytes fits one packet; test would not exercise reassembly", len(sec))
+	}
+	pkts := sectionToTSPackets(0x0100, sec)
+	if len(pkts) < 2 {
+		t.Fatalf("expected a multi-packet PMT, got %d packets", len(pkts))
+	}
+
+	refresh := now.Add(time.Second)
+	for _, pk := range pkts {
+		p.Feed(refresh, udpDatagram(pk))
+	}
+	snap := st.Snapshot()
+	if snap.PMTLastSeenUnixNano != refresh.UnixNano() {
+		t.Errorf("PMTLastSeen = %d, want %d (multi-packet PMT not reassembled)", snap.PMTLastSeenUnixNano, refresh.UnixNano())
+	}
+	if snap.ComponentsTracked != 2 {
+		t.Errorf("ComponentsTracked = %d, want 2 (ES loop of a spanning PMT not parsed)", snap.ComponentsTracked)
+	}
+	if snap.CRCErrors != 0 {
+		t.Errorf("CRCErrors = %d, want 0 (reassembled section must validate)", snap.CRCErrors)
+	}
+}
+
 func TestTablesSeenSetsFreshness(t *testing.T) {
 	st := &Stats{}
 	p := NewParser(st)
