@@ -220,10 +220,11 @@
       ]
     },
     {
-      "title": "PSI freshness (PAT/PMT age) & CRC errors",
+      "title": "PSI & component freshness (PAT/PMT/PID age) & CRC",
       "type": "timeseries",
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "gridPos": { "h": 8, "w": 8, "x": 8, "y": 12 },
+      "description": "Age of the last PAT, PMT and oldest elementary stream (PID_error). Component age rising while PAT/PMT age stays flat = a video/audio PID stopped though the tables are fine — i.e. black/silent screen the table-freshness metrics alone would miss.",
       "fieldConfig": { "defaults": { "unit": "s", "custom": { "fillOpacity": 10 } } },
       "targets": [
         {
@@ -240,9 +241,15 @@
         },
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "time() - multiroom_ts_component_oldest_last_seen_timestamp_seconds{name=~\"$name\", instance=~\"$instance\"}",
+          "legendFormat": "component age {{channel}} · {{instance}}",
+          "refId": "C"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
           "expr": "rate(multiroom_ts_crc_errors_total{name=~\"$name\", instance=~\"$instance\"}[5m])",
           "legendFormat": "CRC/s {{channel}} · {{instance}}",
-          "refId": "C"
+          "refId": "D"
         }
       ]
     },

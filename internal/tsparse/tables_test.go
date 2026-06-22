@@ -59,6 +59,119 @@ func pmtPacket(pmtPID uint16) []byte {
 	return p
 }
 
+// pmtPacketES builds a PMT advertising the given elementary PIDs in its ES loop
+// (stream_type, elementary_PID, ES_info_length=0 each), with no PCR PID and no
+// program-info descriptors, so it exercises the real ES-loop byte layout.
+func pmtPacketES(pmtPID uint16, esPIDs ...uint16) []byte {
+	p := tsPacket(pmtPID, true, 0)
+	p[1] |= 0x40 // PUSI
+	t := 5
+	p[4] = 0x00          // pointer_field
+	p[t] = 0x02          // table_id = PMT
+	p[t+8] = 0xE0 | 0x1f // PCR_PID = 0x1FFF (none)
+	p[t+9] = 0xff
+	p[t+10] = 0xF0 // program_info_length = 0
+	p[t+11] = 0x00
+	i := t + 12
+	for _, es := range esPIDs {
+		p[i] = 0x1b // stream_type (H.264 video; value is not parsed)
+		p[i+1] = 0xE0 | byte(es>>8&0x1f)
+		p[i+2] = byte(es & 0xff)
+		p[i+3] = 0xF0 // ES_info_length = 0
+		p[i+4] = 0x00
+		i += 5
+	}
+	finalizeSection(p, t, 9+5*len(esPIDs))
+	return p
+}
+
+// pmtPacketESTyped builds a PMT whose ES loop carries explicit (stream_type, PID)
+// entries, so a test can mix continuous (video/audio) and sparse (subtitle/data)
+// components.
+func pmtPacketESTyped(pmtPID uint16, entries ...[2]uint16) []byte {
+	p := tsPacket(pmtPID, true, 0)
+	p[1] |= 0x40
+	t := 5
+	p[4] = 0x00
+	p[t] = 0x02
+	p[t+8] = 0xE0 | 0x1f
+	p[t+9] = 0xff
+	p[t+10] = 0xF0
+	p[t+11] = 0x00
+	i := t + 12
+	for _, e := range entries {
+		p[i] = byte(e[0]) // stream_type
+		p[i+1] = 0xE0 | byte(e[1]>>8&0x1f)
+		p[i+2] = byte(e[1] & 0xff)
+		p[i+3] = 0xF0
+		p[i+4] = 0x00
+		i += 5
+	}
+	finalizeSection(p, t, 9+5*len(entries))
+	return p
+}
+
+// Sparse component PIDs (DVB subtitle/teletext, PES-private 0x06) are NOT tracked
+// for liveness — they idle legitimately and would false-fire a timeout. Only the
+// video/audio PIDs count. Mirrors the real TVN HD PMT (5 PIDs, only video+audio
+// continuous) the live probe test surfaced.
+func TestComponentSparsePIDsExcluded(t *testing.T) {
+	st := &Stats{}
+	p := NewParser(st)
+	now := time.Unix(1_700_000_000, 0)
+	p.Feed(now, udpDatagram(patPacket(0x0100)))
+	p.Feed(now, udpDatagram(pmtPacketESTyped(0x0100,
+		[2]uint16{0x1b, 0x0200}, // H.264 video  -> tracked
+		[2]uint16{0x0f, 0x0210}, // AAC audio    -> tracked
+		[2]uint16{0x06, 0x0220}, // DVB subtitle -> NOT tracked
+		[2]uint16{0x05, 0x0230}, // private sect -> NOT tracked
+	)))
+	if got := st.Snapshot().ComponentsTracked; got != 2 {
+		t.Errorf("ComponentsTracked = %d, want 2 (only video+audio, sparse PIDs excluded)", got)
+	}
+}
+
+// A PMT advertising elementary PIDs registers them, and a packet on a component
+// PID refreshes its freshness; the oldest is published for PID_error.
+func TestComponentLivenessTracked(t *testing.T) {
+	st := &Stats{}
+	p := NewParser(st)
+	now := time.Unix(1_700_000_000, 0)
+	p.Feed(now, udpDatagram(patPacket(0x0100)))
+	p.Feed(now, udpDatagram(pmtPacketES(0x0100, 0x0200, 0x0210))) // video + audio
+	if got := st.Snapshot().ComponentsTracked; got != 2 {
+		t.Fatalf("ComponentsTracked = %d, want 2", got)
+	}
+	// Both seeded at `now`; refresh only the video PID — oldest stays at the audio
+	// PID's seed time, so a silent audio PID still reads stale.
+	p.Feed(now.Add(time.Second), udpDatagram(tsPacket(0x0200, true, 1)))
+	if got := st.Snapshot().ComponentLastSeenUnixNano; got != now.UnixNano() {
+		t.Errorf("ComponentOldestLastSeen = %d, want %d (audio PID 0x0210 still at seed)", got, now.UnixNano())
+	}
+	// Refresh the audio PID too: oldest advances.
+	refresh := now.Add(2 * time.Second)
+	p.Feed(refresh, udpDatagram(tsPacket(0x0210, true, 1)))
+	if got := st.Snapshot().ComponentLastSeenUnixNano; got != now.Add(time.Second).UnixNano() {
+		t.Errorf("ComponentOldestLastSeen = %d, want %d (video PID now oldest)", got, now.Add(time.Second).UnixNano())
+	}
+}
+
+// A component dropped from the PMT is pruned, so it stops dragging the oldest
+// timestamp and the tracked count falls.
+func TestComponentRemovedFromPMTPruned(t *testing.T) {
+	st := &Stats{}
+	p := NewParser(st)
+	now := time.Unix(1_700_000_000, 0)
+	p.Feed(now, udpDatagram(patPacket(0x0100)))
+	p.Feed(now, udpDatagram(pmtPacketES(0x0100, 0x0200, 0x0210)))
+	// New PMT advertises only the video PID; audio 0x0210 is removed.
+	p.Feed(now.Add(time.Second), udpDatagram(pmtPacketES(0x0100, 0x0200)))
+	snap := st.Snapshot()
+	if snap.ComponentsTracked != 1 {
+		t.Errorf("ComponentsTracked = %d, want 1 (audio pruned)", snap.ComponentsTracked)
+	}
+}
+
 func TestTablesSeenSetsFreshness(t *testing.T) {
 	st := &Stats{}
 	p := NewParser(st)

@@ -40,6 +40,14 @@ type Parser struct {
 	// exporter, decides staleness.
 	pmtPIDs map[uint16]bool
 	lastPMT map[uint16]time.Time
+
+	// Component (elementary-stream) liveness. componentOwner maps each PID a PMT
+	// advertises to the PMT PID that advertised it (so an MPTS PMT refresh rebuilds
+	// only its own components, and a pruned PMT drops its components too).
+	// lastComponent is each tracked PID's last-seen time; the oldest is published
+	// for TR 101 290 PID_error.
+	componentOwner map[uint16]uint16
+	lastComponent  map[uint16]time.Time
 }
 
 // ResetLink clears the link-layer parse baseline (per-PID continuity and RTP
@@ -61,11 +69,13 @@ func (p *Parser) ResetLink() {
 // NewParser returns a parser writing into st.
 func NewParser(st *Stats) *Parser {
 	return &Parser{
-		stats:   st,
-		lastCC:  make(map[uint16]uint8),
-		dupSeen: make(map[uint16]bool),
-		pmtPIDs: make(map[uint16]bool),
-		lastPMT: make(map[uint16]time.Time),
+		stats:          st,
+		lastCC:         make(map[uint16]uint8),
+		dupSeen:        make(map[uint16]bool),
+		pmtPIDs:        make(map[uint16]bool),
+		lastPMT:        make(map[uint16]time.Time),
+		componentOwner: make(map[uint16]uint16),
+		lastComponent:  make(map[uint16]time.Time),
 	}
 }
 
@@ -166,6 +176,12 @@ func (p *Parser) parsePacket(now time.Time, pkt []byte) {
 		return
 	}
 	p.checkContinuity(pid, cc, hasPayload, afc, pkt)
+	// PID_error liveness: any packet on an advertised elementary PID refreshes
+	// that component's last-seen time. Cheap map lookup; the tracked set is tiny.
+	if _, tracked := p.componentOwner[pid]; tracked {
+		p.lastComponent[pid] = now
+		p.publishComponents()
+	}
 	p.checkTables(now, pid, pkt)
 }
 
@@ -301,15 +317,109 @@ func (p *Parser) checkTables(now time.Time, pid uint16, pkt []byte) {
 		}
 		for id := range p.lastPMT {
 			if !next[id] {
-				delete(p.lastPMT, id) // no longer advertised: stop tracking it
+				delete(p.lastPMT, id)  // no longer advertised: stop tracking it
+				p.dropComponentsOf(id) // and its elementary streams
 			}
 		}
 		p.pmtPIDs = next
 		p.publishOldestPMT()
 		return
 	}
-	p.lastPMT[pid] = now // isPMT: refresh freshness
+	// isPMT: refresh PMT freshness and rebuild this PMT's component set.
+	p.lastPMT[pid] = now
 	p.publishOldestPMT()
+	p.parsePMTComponents(now, pid, pkt, tidIdx, secEnd)
+}
+
+// dropComponentsOf removes every component advertised by pmtPID from tracking,
+// used when a PAT lineup change prunes that PMT.
+func (p *Parser) dropComponentsOf(pmtPID uint16) {
+	for es, owner := range p.componentOwner {
+		if owner == pmtPID {
+			delete(p.componentOwner, es)
+			delete(p.lastComponent, es)
+		}
+	}
+	p.publishComponents()
+}
+
+// parsePMTComponents walks the validated PMT section's elementary-stream loop and
+// rebuilds the set of components owned by this PMT PID. The section is already
+// CRC-checked by the caller, so the bytes are trusted. Layout from tidIdx
+// (table_id): +3..+4 program_number, +5 version, +6/+7 section numbers, +8..+9
+// PCR_PID, +10..+11 program_info_length, then program-info descriptors, then the
+// ES loop of {stream_type(1), elementary_PID(13), ES_info_length(12), descriptors}
+// up to the 4-byte CRC. Only the elementary PIDs (video/audio/data) are tracked —
+// these are what go silent on a black/silent-screen fault.
+func (p *Parser) parsePMTComponents(now time.Time, pmtPID uint16, pkt []byte, tidIdx, secEnd int) {
+	if tidIdx+12 > len(pkt) {
+		return
+	}
+	progInfoLen := int(pkt[tidIdx+10]&0x0f)<<8 | int(pkt[tidIdx+11])
+	i := tidIdx + 12 + progInfoLen
+	esEnd := secEnd - 4 // stop before CRC_32
+
+	// Rebuild: drop this PMT's prior components, then add the current ones. A
+	// component that disappears here is pruned, so a removed PID stops counting.
+	for es, owner := range p.componentOwner {
+		if owner == pmtPID {
+			delete(p.componentOwner, es)
+		}
+	}
+	for i+5 <= esEnd {
+		streamType := pkt[i]
+		esPID := uint16(pkt[i+1]&0x1f)<<8 | uint16(pkt[i+2])
+		esInfoLen := int(pkt[i+3]&0x0f)<<8 | int(pkt[i+4])
+		i += 5 + esInfoLen
+		// Only video/audio are continuous; subtitle/teletext/data PIDs (carried as
+		// PES-private stream_type 0x06 etc.) legitimately idle for seconds-to-
+		// minutes, so tracking them would false-fire a liveness timeout. Video
+		// going silent is the black-screen signal that matters.
+		if !isContinuousStreamType(streamType) {
+			continue
+		}
+		p.componentOwner[esPID] = pmtPID
+		if _, ok := p.lastComponent[esPID]; !ok {
+			p.lastComponent[esPID] = now // seed so a newly advertised PID isn't instantly stale
+		}
+	}
+	// Prune last-seen entries no longer owned by any PMT.
+	for es := range p.lastComponent {
+		if _, ok := p.componentOwner[es]; !ok {
+			delete(p.lastComponent, es)
+		}
+	}
+	p.publishComponents()
+}
+
+// isContinuousStreamType reports whether a PMT stream_type denotes a video or
+// audio elementary stream — the components that flow continuously and whose
+// silence means a black or silent picture. Subtitle/teletext/data and the
+// ambiguous PES-private type 0x06 (DVB subtitles, teletext, sometimes AC-3) are
+// excluded because they can idle legitimately; a 0x06 AC-3-only channel is not
+// tracked for audio, but its video PID still catches a black screen.
+func isContinuousStreamType(st byte) bool {
+	switch st {
+	case 0x01, 0x02, 0x10, 0x1b, 0x24, 0x27: // video: MPEG-1/2, MPEG-4, H.264, HEVC
+		return true
+	case 0x03, 0x04, 0x0f, 0x11, 0x1c, 0x81, 0x87: // audio: MPEG-1/2, AAC, MPEG-4, AC-3, E-AC-3
+		return true
+	}
+	return false
+}
+
+// publishComponents stores the oldest tracked component's last-seen time and the
+// tracked-component count into Stats. Oldest is what a staleness check needs; the
+// count surfaces a PID vanishing from the PMT. 0 timestamp means none tracked.
+func (p *Parser) publishComponents() {
+	var oldest int64
+	for _, t := range p.lastComponent {
+		if n := t.UnixNano(); oldest == 0 || n < oldest {
+			oldest = n
+		}
+	}
+	p.stats.SetComponentLastSeen(oldest)
+	p.stats.SetComponentsTracked(int64(len(p.lastComponent)))
 }
 
 // publishOldestPMT stores the least-recently-seen tracked PMT's timestamp into

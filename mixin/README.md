@@ -92,6 +92,15 @@ incorrectly. The rules exist to get them right once:
   dashboard but not alerted on: a rising null ratio is a quality signal, and
   discontinuities are often legitimate.
 
+- **Component liveness catches black/silent screen.** PAT/PMT freshness proves
+  the program *tables* keep arriving; it does not prove the video/audio PIDs they
+  advertise are still flowing. `ts_component_oldest_last_seen_timestamp_seconds`
+  tracks the oldest advertised elementary stream, so `MultiroomComponentLoss`
+  fires when a PID goes silent while the tables stay fresh — the black/silent
+  fault the PSI metrics alone miss. `ts_components_tracked` flags a PID leaving
+  the PMT. It is `critical` (viewer-visible) where `MultiroomPSITimeout` is
+  `warning`.
+
 - **Arrival jitter covers every transport.** `rtp_jitter_seconds` needs RTP media
   timestamps, so plain UDP streams have no media-clock jitter.
   `arrival_jitter_seconds` is derived from kernel receive timestamps and so
@@ -114,6 +123,7 @@ Thresholds are deliberately conservative defaults. Adjust per deployment:
 | `MultiroomContinuityErrors` | `> 1` err/s for 5m | path quality tolerance |
 | `MultiroomTransportErrors` | `> 1` err/s for 5m | upstream-feed error tolerance |
 | `MultiroomArrivalJitterHigh` | `> 0.05` s for 5m | delivery burstiness headroom |
+| `MultiroomComponentLoss` | `> 2` s component age for 5m | per-PID silence tolerance |
 | `MultiroomUndetectedFraming` | `> 0` /s for 5m | any unrecognized framing is a fault |
 | `MultiroomMembershipFlapping` | `>= 3` rejoins / 15m | flap sensitivity |
 | `MultiroomRTPJitterHigh` | `> 0.05` s for 5m | STB buffer headroom |

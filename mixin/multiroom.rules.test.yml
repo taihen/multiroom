@@ -193,6 +193,41 @@ tests:
         eval_time: 8m
         exp_alerts: []
 
+  # ---- Component (PID_error) loss gated on up; black/silent screen ----
+  # The component last-seen timestamp is frozen (stale) while the stream is up and
+  # PAT/PMT would still be fresh: an advertised PID went silent. Must fire.
+  - name: component loss while up
+    interval: 1m
+    input_series:
+      - series: 'multiroom_ts_component_oldest_last_seen_timestamp_seconds{name="ch1",channel="Up"}'
+        values: '0x10'
+      - series: 'multiroom_stream_up{name="ch1",channel="Up"}'
+        values: '1x10'
+    alert_rule_test:
+      - alertname: MultiroomComponentLoss
+        eval_time: 8m
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              name: ch1
+              channel: Up
+            exp_annotations:
+              summary: 'Component PID silent on Up'
+              description: 'An advertised elementary stream stopped while PAT/PMT stay fresh — likely a black or silent picture. Check the encoder/groomer for the affected program.'
+
+  # All components fresh while up (timestamp tracks wall clock): no alert.
+  - name: components fresh while up does not alert
+    interval: 1m
+    input_series:
+      - series: 'multiroom_ts_component_oldest_last_seen_timestamp_seconds{name="ch1",channel="Up"}'
+        values: '0+60x10'
+      - series: 'multiroom_stream_up{name="ch1",channel="Up"}'
+        values: '1x10'
+    alert_rule_test:
+      - alertname: MultiroomComponentLoss
+        eval_time: 8m
+        exp_alerts: []
+
   # ---- Probe-induced rx drops ----
   - name: kernel rx drops
     interval: 1m

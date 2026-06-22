@@ -51,6 +51,13 @@ type Stats struct {
 	// is the OLDEST tracked PMT (the value a timeout check cares about).
 	patLastSeenUnixNano atomic.Int64
 	pmtLastSeenUnixNano atomic.Int64
+	// Component (elementary-stream) liveness, TR 101 290 P1 PID_error. The PMT can
+	// stay fresh while a video/audio PID stops (black/silent screen), so this
+	// publishes the OLDEST tracked component's last-seen time (0 = none tracked)
+	// plus how many components are tracked, letting PromQL decide staleness and
+	// flag a component vanishing from the PMT.
+	componentLastSeenUnixNano atomic.Int64
+	componentsTracked         atomic.Int64
 }
 
 // SetScrambled records whether scrambled packets were seen.
@@ -75,56 +82,68 @@ func (s *Stats) SetPATLastSeen(n int64) { s.patLastSeenUnixNano.Store(n) }
 // i.e. the freshness of the least-recently-refreshed program map. 0 clears it.
 func (s *Stats) SetPMTLastSeen(n int64) { s.pmtLastSeenUnixNano.Store(n) }
 
+// SetComponentLastSeen records the oldest tracked elementary stream's last-seen
+// time (Unix nanos), the freshness of the least-recently-seen component. 0 means
+// no component is tracked.
+func (s *Stats) SetComponentLastSeen(n int64) { s.componentLastSeenUnixNano.Store(n) }
+
+// SetComponentsTracked records how many elementary PIDs the latest PMT(s) advertise.
+func (s *Stats) SetComponentsTracked(n int64) { s.componentsTracked.Store(n) }
+
 // Snapshot is a consistent-enough point-in-time copy for one scrape.
 type Snapshot struct {
-	Datagrams           uint64
-	Bytes               uint64
-	TSPackets           uint64
-	SyncLoss            uint64
-	UndetectedDatagrams uint64
-	ContinuityErrors    uint64
-	TransportErrors     uint64
-	NullPackets         uint64
-	Discontinuities     uint64
-	CRCErrors           uint64
-	JoinErrors          uint64
-	Rejoins             uint64
-	KernelRxDrops       uint64
-	RTPLost             uint64
-	RTPReorder          uint64
-	Scrambled           bool
-	Transport           Transport
-	LastPacketUnixNano  int64
-	RTPJitterNanos      uint64
-	ArrivalJitterNanos  uint64
-	PATLastSeenUnixNano int64
-	PMTLastSeenUnixNano int64
+	Datagrams                 uint64
+	Bytes                     uint64
+	TSPackets                 uint64
+	SyncLoss                  uint64
+	UndetectedDatagrams       uint64
+	ContinuityErrors          uint64
+	TransportErrors           uint64
+	NullPackets               uint64
+	Discontinuities           uint64
+	CRCErrors                 uint64
+	JoinErrors                uint64
+	Rejoins                   uint64
+	KernelRxDrops             uint64
+	RTPLost                   uint64
+	RTPReorder                uint64
+	Scrambled                 bool
+	Transport                 Transport
+	LastPacketUnixNano        int64
+	RTPJitterNanos            uint64
+	ArrivalJitterNanos        uint64
+	PATLastSeenUnixNano       int64
+	PMTLastSeenUnixNano       int64
+	ComponentLastSeenUnixNano int64
+	ComponentsTracked         int64
 }
 
 // Snapshot reads all fields atomically.
 func (s *Stats) Snapshot() Snapshot {
 	return Snapshot{
-		Datagrams:           s.Datagrams.Load(),
-		Bytes:               s.Bytes.Load(),
-		TSPackets:           s.TSPackets.Load(),
-		SyncLoss:            s.SyncLoss.Load(),
-		UndetectedDatagrams: s.UndetectedDatagrams.Load(),
-		ContinuityErrors:    s.ContinuityErrors.Load(),
-		TransportErrors:     s.TransportErrors.Load(),
-		NullPackets:         s.NullPackets.Load(),
-		Discontinuities:     s.Discontinuities.Load(),
-		CRCErrors:           s.CRCErrors.Load(),
-		JoinErrors:          s.JoinErrors.Load(),
-		Rejoins:             s.Rejoins.Load(),
-		KernelRxDrops:       s.KernelRxDrops.Load(),
-		RTPLost:             s.RTPLost.Load(),
-		RTPReorder:          s.RTPReorder.Load(),
-		Scrambled:           s.scrambled.Load(),
-		Transport:           Transport(s.transport.Load()),
-		LastPacketUnixNano:  s.lastPacketUnixNano.Load(),
-		RTPJitterNanos:      s.rtpJitterNanos.Load(),
-		ArrivalJitterNanos:  s.arrivalJitterNanos.Load(),
-		PATLastSeenUnixNano: s.patLastSeenUnixNano.Load(),
-		PMTLastSeenUnixNano: s.pmtLastSeenUnixNano.Load(),
+		Datagrams:                 s.Datagrams.Load(),
+		Bytes:                     s.Bytes.Load(),
+		TSPackets:                 s.TSPackets.Load(),
+		SyncLoss:                  s.SyncLoss.Load(),
+		UndetectedDatagrams:       s.UndetectedDatagrams.Load(),
+		ContinuityErrors:          s.ContinuityErrors.Load(),
+		TransportErrors:           s.TransportErrors.Load(),
+		NullPackets:               s.NullPackets.Load(),
+		Discontinuities:           s.Discontinuities.Load(),
+		CRCErrors:                 s.CRCErrors.Load(),
+		JoinErrors:                s.JoinErrors.Load(),
+		Rejoins:                   s.Rejoins.Load(),
+		KernelRxDrops:             s.KernelRxDrops.Load(),
+		RTPLost:                   s.RTPLost.Load(),
+		RTPReorder:                s.RTPReorder.Load(),
+		Scrambled:                 s.scrambled.Load(),
+		Transport:                 Transport(s.transport.Load()),
+		LastPacketUnixNano:        s.lastPacketUnixNano.Load(),
+		RTPJitterNanos:            s.rtpJitterNanos.Load(),
+		ArrivalJitterNanos:        s.arrivalJitterNanos.Load(),
+		PATLastSeenUnixNano:       s.patLastSeenUnixNano.Load(),
+		PMTLastSeenUnixNano:       s.pmtLastSeenUnixNano.Load(),
+		ComponentLastSeenUnixNano: s.componentLastSeenUnixNano.Load(),
+		ComponentsTracked:         s.componentsTracked.Load(),
 	}
 }

@@ -32,29 +32,31 @@ type Collector struct {
 	staleTimeout time.Duration
 	now          func() time.Time
 
-	up          *prometheus.Desc
-	lastPkt     *prometheus.Desc
-	bytes       *prometheus.Desc
-	datagrams   *prometheus.Desc
-	tsPkts      *prometheus.Desc
-	syncLoss    *prometheus.Desc
-	undetected  *prometheus.Desc
-	ccErr       *prometheus.Desc
-	teiErr      *prometheus.Desc
-	nullPkts    *prometheus.Desc
-	discont     *prometheus.Desc
-	patLastSeen *prometheus.Desc
-	pmtLastSeen *prometheus.Desc
-	crcErr      *prometheus.Desc
-	scrambled   *prometheus.Desc
-	rxDrops     *prometheus.Desc
-	joinErr     *prometheus.Desc
-	rejoins     *prometheus.Desc
-	rtpLost     *prometheus.Desc
-	rtpReord    *prometheus.Desc
-	rtpJitter   *prometheus.Desc
-	arrJitter   *prometheus.Desc
-	transport   *prometheus.Desc
+	up           *prometheus.Desc
+	lastPkt      *prometheus.Desc
+	bytes        *prometheus.Desc
+	datagrams    *prometheus.Desc
+	tsPkts       *prometheus.Desc
+	syncLoss     *prometheus.Desc
+	undetected   *prometheus.Desc
+	ccErr        *prometheus.Desc
+	teiErr       *prometheus.Desc
+	nullPkts     *prometheus.Desc
+	discont      *prometheus.Desc
+	patLastSeen  *prometheus.Desc
+	pmtLastSeen  *prometheus.Desc
+	compLastSeen *prometheus.Desc
+	compTracked  *prometheus.Desc
+	crcErr       *prometheus.Desc
+	scrambled    *prometheus.Desc
+	rxDrops      *prometheus.Desc
+	joinErr      *prometheus.Desc
+	rejoins      *prometheus.Desc
+	rtpLost      *prometheus.Desc
+	rtpReord     *prometheus.Desc
+	rtpJitter    *prometheus.Desc
+	arrJitter    *prometheus.Desc
+	transport    *prometheus.Desc
 }
 
 var labels = []string{"name", "channel"}
@@ -70,29 +72,31 @@ func New(src Source, staleTimeout time.Duration, nowFn func() time.Time) *Collec
 	}
 	return &Collector{
 		src: src, staleTimeout: staleTimeout, now: nowFn,
-		up:          desc("stream_up", "1 if a datagram was seen within stale_timeout."),
-		lastPkt:     desc("last_packet_timestamp_seconds", "Unix time of the last datagram."),
-		bytes:       desc("received_bytes_total", "Total bytes received."),
-		datagrams:   desc("received_datagrams_total", "Total UDP datagrams received."),
-		tsPkts:      desc("ts_packets_total", "Total 188-byte TS packets parsed."),
-		syncLoss:    desc("ts_sync_loss_total", "TS sync-byte alignment losses within a recognized datagram."),
-		undetected:  desc("undetected_datagrams_total", "Datagrams whose framing was neither UDP/TS nor RTP/TS; 0 means every datagram's transport was recognized."),
-		ccErr:       desc("ts_continuity_errors_total", "TS continuity-counter errors (all PIDs)."),
-		teiErr:      desc("ts_transport_errors_total", "TS packets with transport_error_indicator set; an upstream demod flagged uncorrectable errors (TR 101 290 P1)."),
-		nullPkts:    desc("ts_null_packets_total", "Null-PID (0x1FFF) stuffing packets; a rising ratio to ts_packets_total signals an encoder bitrate drop."),
-		discont:     desc("ts_discontinuities_total", "Adaptation-field discontinuity_indicator occurrences (encoder splice/restart, PCR reset)."),
-		patLastSeen: desc("ts_pat_last_seen_timestamp_seconds", "Unix time a CRC-valid PAT was last seen; alert on time()-this (TR 101 290)."),
-		pmtLastSeen: desc("ts_pmt_last_seen_timestamp_seconds", "Unix time the oldest tracked PMT was last seen; alert on time()-this (TR 101 290)."),
-		crcErr:      desc("ts_crc_errors_total", "PSI section CRC_32 failures (TR 101 290)."),
-		scrambled:   desc("ts_scrambled", "1 if scrambled TS packets were observed."),
-		rxDrops:     desc("kernel_rx_drops_total", "Kernel UDP receive-buffer drops (SO_RXQ_OVFL)."),
-		joinErr:     desc("stream_join_errors_total", "Multicast join failures."),
-		rejoins:     desc("stream_rejoins_total", "Forced multicast re-joins after datagram silence (membership recovery)."),
-		rtpLost:     desc("rtp_packets_lost_total", "RTP packets lost (sequence gaps)."),
-		rtpReord:    desc("rtp_reorder_total", "RTP packets received out of order."),
-		rtpJitter:   desc("rtp_jitter_seconds", "RFC 3550 media-clock interarrival jitter, seconds (RTP only)."),
-		arrJitter:   desc("arrival_jitter_seconds", "EWMA inter-arrival jitter from kernel receive timestamps, seconds (all transports, incl. plain UDP)."),
-		transport:   desc("transport_info", "Detected transport (value always 1).", "type"),
+		up:           desc("stream_up", "1 if a datagram was seen within stale_timeout."),
+		lastPkt:      desc("last_packet_timestamp_seconds", "Unix time of the last datagram."),
+		bytes:        desc("received_bytes_total", "Total bytes received."),
+		datagrams:    desc("received_datagrams_total", "Total UDP datagrams received."),
+		tsPkts:       desc("ts_packets_total", "Total 188-byte TS packets parsed."),
+		syncLoss:     desc("ts_sync_loss_total", "TS sync-byte alignment losses within a recognized datagram."),
+		undetected:   desc("undetected_datagrams_total", "Datagrams whose framing was neither UDP/TS nor RTP/TS; 0 means every datagram's transport was recognized."),
+		ccErr:        desc("ts_continuity_errors_total", "TS continuity-counter errors (all PIDs)."),
+		teiErr:       desc("ts_transport_errors_total", "TS packets with transport_error_indicator set; an upstream demod flagged uncorrectable errors (TR 101 290 P1)."),
+		nullPkts:     desc("ts_null_packets_total", "Null-PID (0x1FFF) stuffing packets; a rising ratio to ts_packets_total signals an encoder bitrate drop."),
+		discont:      desc("ts_discontinuities_total", "Adaptation-field discontinuity_indicator occurrences (encoder splice/restart, PCR reset)."),
+		patLastSeen:  desc("ts_pat_last_seen_timestamp_seconds", "Unix time a CRC-valid PAT was last seen; alert on time()-this (TR 101 290)."),
+		pmtLastSeen:  desc("ts_pmt_last_seen_timestamp_seconds", "Unix time the oldest tracked PMT was last seen; alert on time()-this (TR 101 290)."),
+		compLastSeen: desc("ts_component_oldest_last_seen_timestamp_seconds", "Unix time the oldest advertised elementary stream (video/audio/data PID) was last seen; alert on time()-this for PID_error / black-screen (TR 101 290 P1)."),
+		compTracked:  desc("ts_components_tracked", "Number of elementary PIDs the current PMT(s) advertise; a drop signals a component removed from the PMT."),
+		crcErr:       desc("ts_crc_errors_total", "PSI section CRC_32 failures (TR 101 290)."),
+		scrambled:    desc("ts_scrambled", "1 if scrambled TS packets were observed."),
+		rxDrops:      desc("kernel_rx_drops_total", "Kernel UDP receive-buffer drops (SO_RXQ_OVFL)."),
+		joinErr:      desc("stream_join_errors_total", "Multicast join failures."),
+		rejoins:      desc("stream_rejoins_total", "Forced multicast re-joins after datagram silence (membership recovery)."),
+		rtpLost:      desc("rtp_packets_lost_total", "RTP packets lost (sequence gaps)."),
+		rtpReord:     desc("rtp_reorder_total", "RTP packets received out of order."),
+		rtpJitter:    desc("rtp_jitter_seconds", "RFC 3550 media-clock interarrival jitter, seconds (RTP only)."),
+		arrJitter:    desc("arrival_jitter_seconds", "EWMA inter-arrival jitter from kernel receive timestamps, seconds (all transports, incl. plain UDP)."),
+		transport:    desc("transport_info", "Detected transport (value always 1).", "type"),
 	}
 }
 
@@ -144,6 +148,13 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 		}
 		if snap.PMTLastSeenUnixNano != 0 {
 			g(c.pmtLastSeen, float64(snap.PMTLastSeenUnixNano)/1e9)
+		}
+		// Component liveness: emit only once a PMT has advertised elementary PIDs
+		// (0 => none tracked), so a stream not yet parsed has no series rather than
+		// a 1970 epoch that reads as infinitely stale.
+		if snap.ComponentLastSeenUnixNano != 0 {
+			g(c.compLastSeen, float64(snap.ComponentLastSeenUnixNano)/1e9)
+			g(c.compTracked, float64(snap.ComponentsTracked))
 		}
 		ct(c.crcErr, snap.CRCErrors)
 		ct(c.rxDrops, snap.KernelRxDrops)

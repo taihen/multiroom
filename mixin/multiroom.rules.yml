@@ -187,6 +187,25 @@ groups:
             PSI section timeouts while up — program tables are stale or corrupt.
             Cross-check multiroom_ts_crc_errors_total for section corruption.
 
+      # Component (elementary stream) stopped while the program tables stay fresh:
+      # an advertised video/audio PID has gone silent — the black/silent-screen
+      # case that PAT/PMT freshness alone cannot catch (TR 101 290 P1 PID_error).
+      # Gated on stream_up so a full outage pages as Down. The series only exists
+      # once a PMT has advertised components, so it self-selects parsed streams.
+      - alert: MultiroomComponentLoss
+        expr: |
+          time() - multiroom_ts_component_oldest_last_seen_timestamp_seconds > 2
+          and on (name, channel) multiroom_stream_up == 1
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Component PID silent on {{ $labels.channel }}'
+          description: >-
+            An advertised elementary stream stopped while PAT/PMT stay fresh —
+            likely a black or silent picture. Check the encoder/groomer for the
+            affected program.
+
       # RTP jitter. Series exists only for RTP transport; the comparison itself
       # naturally selects only RTP streams (UDP streams have no such series).
       - alert: MultiroomRTPJitterHigh

@@ -120,6 +120,8 @@ friendly `channel_label`).
 | `multiroom_ts_discontinuities_total` | counter | Signalled adaptation-field discontinuities (encoder splice/restart, PCR reset) |
 | `multiroom_ts_pat_last_seen_timestamp_seconds` | gauge | When a valid PAT table was last seen. Alert on `time() - this` |
 | `multiroom_ts_pmt_last_seen_timestamp_seconds` | gauge | When the oldest tracked PMT table was last seen. Alert on `time() - this` |
+| `multiroom_ts_component_oldest_last_seen_timestamp_seconds` | gauge | When the oldest advertised elementary stream (video/audio PID) was last seen. Alert on `time() - this` for black/silent screen (PID_error) |
+| `multiroom_ts_components_tracked` | gauge | Elementary PIDs the current PMT advertises; a drop means a component left the PMT |
 | `multiroom_ts_crc_errors_total` | counter | Table checksum (CRC_32) failures |
 | `multiroom_ts_scrambled` | gauge | 1 if scrambled (encrypted) packets were seen |
 | `multiroom_rtp_packets_lost_total` | counter | Lost packets, from sequence gaps (RTP only) |
