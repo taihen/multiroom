@@ -188,6 +188,50 @@ func TestLoopbackCaptureRTP(t *testing.T) {
 	assertStreamUp(t, r, "rtp")
 }
 
+// TestLoopbackGroupIsolation proves two readers on different groups but the same
+// port do not cross-receive each other's datagrams. With IP_MULTICAST_ALL at its
+// default of 1, the wildcard-bound sockets would each receive both groups and the
+// idle reader would wrongly count traffic; IP_MULTICAST_ALL=0 confines each socket
+// to the group it joined.
+func TestLoopbackGroupIsolation(t *testing.T) {
+	ifi := loopbackIface(t)
+
+	const otherGroup = "239.255.77.2"
+	active := newReaderOnGroup(t, "active", testGroup)
+	idle := newReaderOnGroup(t, "idle", otherGroup)
+
+	// Sender targets only the active reader's group.
+	pc, _ := multicastSender(t, ifi)
+	dst := &net.UDPAddr{IP: net.ParseIP(testGroup), Port: testPort}
+	payload := tsPayload()
+	sent := sendUntilSeen(t, func(int) error {
+		_, err := pc.WriteTo(payload, nil, dst)
+		return err
+	}, active)
+	if sent == 0 {
+		t.Fatal("active reader saw no datagrams: capture path broken")
+	}
+	// Give any cross-delivered datagrams time to land on the idle reader.
+	time.Sleep(200 * time.Millisecond)
+
+	if got := idle.Stats().Snapshot().Datagrams; got != 0 {
+		t.Errorf("idle reader (group %s) received %d datagrams sent to %s: streams not isolated",
+			otherGroup, got, testGroup)
+	}
+}
+
+// newReaderOnGroup starts a Reader joined to the given group on lo at testPort.
+func newReaderOnGroup(t *testing.T, name, group string) *Reader {
+	t.Helper()
+	st := config.Stream{Name: name, Group: group, Port: testPort, ChannelLabel: name}
+	r := NewReader(st, "lo", 0, testLogger())
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	go r.Run(ctx)
+	time.Sleep(100 * time.Millisecond) // let dial/join settle
+	return r
+}
+
 // assertStreamUp runs the real Collector against the live reader stats and checks
 // the stream reads up with the expected transport label.
 func assertStreamUp(t *testing.T, r *Reader, wantType string) {

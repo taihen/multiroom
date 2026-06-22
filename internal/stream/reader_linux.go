@@ -81,10 +81,17 @@ func (r *Reader) dial(ctx context.Context) (packetSource, error) {
 		return c.Control(func(fd uintptr) {
 			_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_REUSEADDR, 1)
 			// Allow two readers on the same group+port (e.g. an ASM and an SSM
-			// view of one channel). Distinct groups no longer collide because we
-			// bind the group address below, but identical group+port still need
-			// SO_REUSEPORT to coexist.
+			// view of one channel) to coexist.
 			_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_REUSEPORT, 1)
+			// IP_MULTICAST_ALL defaults to 1, which delivers to a wildcard-bound
+			// socket EVERY group joined anywhere in the process, not just the group
+			// this socket joined. With several streams sharing a port (the IPTV
+			// norm) that cross-delivers every channel's datagrams to every reader
+			// and conflates the metrics. Set it to 0 so the kernel delivers only
+			// the group this socket explicitly joined below. This — not the bind
+			// address — is what isolates the streams: a udp4 multicast ListenPacket
+			// binds to 0.0.0.0:port regardless of the address passed.
+			_ = unix.SetsockoptInt(int(fd), unix.IPPROTO_IP, unix.IP_MULTICAST_ALL, 0)
 			_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_RCVBUF, rcvBufBytes)
 			// SO_RXQ_OVFL backs kernel_rx_drops_total; if it fails to enable,
 			// that metric silently stays 0, so capture the error and log it.
@@ -96,11 +103,10 @@ func (r *Reader) dial(ctx context.Context) (packetSource, error) {
 			tsErr = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_TIMESTAMPNS, 1)
 		})
 	}}
-	// Bind to the multicast group, NOT 0.0.0.0. An INADDR_ANY bind is filtered
-	// by port only: with several streams sharing a port (the IPTV norm) every
-	// socket would receive every co-port group's datagrams and conflate the
-	// channels. Binding the group address makes the kernel deliver only this
-	// group's datagrams here.
+	// Per-stream isolation comes from IP_MULTICAST_ALL=0 plus the group join
+	// below, not from this bind address: a udp4 multicast ListenPacket binds to
+	// 0.0.0.0:port whatever address is passed. The group string is kept for clear
+	// error messages.
 	bindAddr := net.JoinHostPort(r.cfg.Group, strconv.Itoa(r.cfg.Port))
 	conn, err := lc.ListenPacket(ctx, "udp4", bindAddr)
 	if err != nil {
