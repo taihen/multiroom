@@ -158,6 +158,25 @@ func TestFeedArrivalJitter(t *testing.T) {
 	}
 }
 
+// A backward clock step (NTP adjusting CLOCK_REALTIME) must not inflate arrival
+// jitter: the negative interval is dropped and re-seeded, leaving the EWMA intact.
+func TestFeedArrivalJitterIgnoresClockStepBack(t *testing.T) {
+	st := &Stats{}
+	p := NewParser(st)
+	p.Feed(epoch, udpDatagram(tsPacket(256, true, 0)))
+	p.Feed(epoch.Add(10*time.Millisecond), udpDatagram(tsPacket(256, true, 1)))
+	p.Feed(epoch.Add(50*time.Millisecond), udpDatagram(tsPacket(256, true, 2)))
+	before := st.Snapshot().ArrivalJitterNanos
+	if before == 0 {
+		t.Fatal("expected non-zero arrival jitter to have built up")
+	}
+	// Clock jumps backwards by 30ms: the negative gap must be dropped.
+	p.Feed(epoch.Add(20*time.Millisecond), udpDatagram(tsPacket(256, true, 3)))
+	if got := st.Snapshot().ArrivalJitterNanos; got != before {
+		t.Errorf("ArrivalJitterNanos = %d after backward clock step, want unchanged %d", got, before)
+	}
+}
+
 func TestFeedScramblingFlag(t *testing.T) {
 	st := &Stats{}
 	p := NewParser(st)

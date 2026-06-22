@@ -128,6 +128,13 @@ func (p *Parser) feedArrival(now time.Time) {
 	}
 	gap := now.Sub(p.prevArrAt).Seconds()
 	p.prevArrAt = now
+	if gap < 0 {
+		// Clock stepped backwards (kernel timestamps are CLOCK_REALTIME, which NTP
+		// can adjust): drop this interval and re-seed rather than feed a negative
+		// gap that would inflate the EWMA.
+		p.gapInit = false
+		return
+	}
 	if !p.gapInit {
 		p.gapInit = true
 		p.prevGap = gap
@@ -488,6 +495,14 @@ func (p *Parser) feedPCR(now time.Time, pcr uint64, discontinuity bool) {
 	}
 
 	arrDeltaSec := now.Sub(p.prevPCRArr).Seconds()
+	if arrDeltaSec < 0 {
+		// Clock stepped backwards (CLOCK_REALTIME / NTP): re-baseline instead of
+		// counting a spurious repetition error or spiking the jitter.
+		p.prevPCR = pcr
+		p.prevPCRArr = now
+		p.pcrJitter = 0
+		return
+	}
 	if arrDeltaSec > pcrMaxRepetSec {
 		p.stats.PCRErrors.Add(1)
 	}
@@ -563,16 +578,19 @@ func (p *Parser) feedRTP(now time.Time, hdr RTPHeader) {
 		}
 	}
 
-	// RFC 3550 §6.4.1 interarrival jitter, kept in seconds.
+	// RFC 3550 §6.4.1 interarrival jitter, kept in seconds. A backward clock step
+	// (CLOCK_REALTIME / NTP) yields a negative arrival delta; skip that sample so
+	// it does not spike the EWMA, but still advance the baseline below.
 	if p.jitterInit {
-		arrivalSec := now.Sub(p.prevArr).Seconds()
-		tsDeltaSec := float64(int32(hdr.Timestamp-p.prevTS)) / rtpClockHz
-		d := arrivalSec - tsDeltaSec
-		if d < 0 {
-			d = -d
+		if arrivalSec := now.Sub(p.prevArr).Seconds(); arrivalSec >= 0 {
+			tsDeltaSec := float64(int32(hdr.Timestamp-p.prevTS)) / rtpClockHz
+			d := arrivalSec - tsDeltaSec
+			if d < 0 {
+				d = -d
+			}
+			p.jitter += (d - p.jitter) / 16
+			p.stats.SetRTPJitterNanos(uint64(p.jitter * float64(time.Second)))
 		}
-		p.jitter += (d - p.jitter) / 16
-		p.stats.SetRTPJitterNanos(uint64(p.jitter * float64(time.Second)))
 	}
 	p.jitterInit = true
 	p.prevArr = now
