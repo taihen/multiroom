@@ -24,12 +24,40 @@ type Parser struct {
 	prevTS     uint32
 	jitter     float64 // RFC 3550 interarrival jitter, seconds
 
+	// Inter-arrival jitter, computed from kernel receive timestamps for every
+	// transport (RTP jitter above needs media timestamps; UDP/TS has none). Gives
+	// plain UDP streams a timing signal: prevGap is the previous datagram spacing,
+	// arrJitter the EWMA of its variation, in seconds.
+	arrInit   bool
+	gapInit   bool
+	prevArrAt time.Time
+	prevGap   float64
+	arrJitter float64
+
 	// Table-tracking state, touched only on PUSI packets (cold path). pmtPIDs is
 	// the set advertised by the latest valid PAT; lastPMT is each tracked PMT's
 	// last-seen time. The oldest lastPMT is published to Stats so PromQL, not the
 	// exporter, decides staleness.
 	pmtPIDs map[uint16]bool
 	lastPMT map[uint16]time.Time
+
+	// Component (elementary-stream) liveness. componentOwner maps each PID a PMT
+	// advertises to the PMT PID that advertised it (so an MPTS PMT refresh rebuilds
+	// only its own components, and a pruned PMT drops its components too).
+	// lastComponent is each tracked PID's last-seen time; the oldest is published
+	// for TR 101 290 PID_error.
+	componentOwner map[uint16]uint16
+	lastComponent  map[uint16]time.Time
+
+	// PCR clock tracking (TR 101 290 P2). pcrPID is the PCR-carrying PID the latest
+	// PMT names (nullPID = none yet). The jitter is the EWMA drift between the PCR
+	// clock (27 MHz) and kernel arrival times; pcrInit/prevPCR/prevPCRArr hold the
+	// baseline. Reset on a signalled discontinuity or an unflagged PCR jump.
+	pcrPID     uint16
+	pcrInit    bool
+	prevPCR    uint64
+	prevPCRArr time.Time
+	pcrJitter  float64
 }
 
 // ResetLink clears the link-layer parse baseline (per-PID continuity and RTP
@@ -43,16 +71,24 @@ func (p *Parser) ResetLink() {
 	p.rtpInit = false
 	p.jitterInit = false
 	p.jitter = 0
+	p.arrInit = false
+	p.gapInit = false
+	p.arrJitter = 0
+	p.pcrInit = false
+	p.pcrJitter = 0
 }
 
 // NewParser returns a parser writing into st.
 func NewParser(st *Stats) *Parser {
 	return &Parser{
-		stats:   st,
-		lastCC:  make(map[uint16]uint8),
-		dupSeen: make(map[uint16]bool),
-		pmtPIDs: make(map[uint16]bool),
-		lastPMT: make(map[uint16]time.Time),
+		stats:          st,
+		lastCC:         make(map[uint16]uint8),
+		dupSeen:        make(map[uint16]bool),
+		pmtPIDs:        make(map[uint16]bool),
+		lastPMT:        make(map[uint16]time.Time),
+		componentOwner: make(map[uint16]uint16),
+		lastComponent:  make(map[uint16]time.Time),
+		pcrPID:         nullPID, // none until a PMT names one
 	}
 }
 
@@ -61,10 +97,14 @@ func (p *Parser) Feed(now time.Time, dg []byte) {
 	p.stats.Datagrams.Add(1)
 	p.stats.Bytes.Add(uint64(len(dg)))
 	p.stats.SetLastPacketUnixNano(now.UnixNano())
+	p.feedArrival(now)
 
 	tr, off, hdr, ok := Detect(dg)
 	if !ok {
-		p.stats.SyncLoss.Add(1)
+		// Framing not recognized as UDP/TS or RTP/TS. Distinct from the
+		// mid-datagram TS_sync_loss tracked in walkTS: this whole datagram could
+		// not be classified, so none of it is parsed.
+		p.stats.UndetectedDatagrams.Add(1)
 		return
 	}
 	p.stats.SetTransport(tr)
@@ -72,6 +112,41 @@ func (p *Parser) Feed(now time.Time, dg []byte) {
 		p.feedRTP(now, hdr)
 	}
 	p.walkTS(now, dg[off:])
+}
+
+// feedArrival tracks inter-arrival jitter from kernel receive timestamps,
+// independent of transport or framing so even a UDP stream (which has no media
+// timestamp) gets a timing signal. It mirrors the RFC 3550 §6.4.1 EWMA but on
+// the variation of datagram spacing rather than media-clock delay: the first
+// datagram seeds arrival, the second seeds the gap, the third onward updates the
+// jitter. Two datagrams in one burst read a small gap; a stall reads a large one.
+func (p *Parser) feedArrival(now time.Time) {
+	if !p.arrInit {
+		p.arrInit = true
+		p.prevArrAt = now
+		return
+	}
+	gap := now.Sub(p.prevArrAt).Seconds()
+	p.prevArrAt = now
+	if gap < 0 {
+		// Clock stepped backwards (kernel timestamps are CLOCK_REALTIME, which NTP
+		// can adjust): drop this interval and re-seed rather than feed a negative
+		// gap that would inflate the EWMA.
+		p.gapInit = false
+		return
+	}
+	if !p.gapInit {
+		p.gapInit = true
+		p.prevGap = gap
+		return
+	}
+	d := gap - p.prevGap
+	if d < 0 {
+		d = -d
+	}
+	p.prevGap = gap
+	p.arrJitter += (d - p.arrJitter) / 16
+	p.stats.SetArrivalJitterNanos(uint64(p.arrJitter * float64(time.Second)))
 }
 
 // walkTS iterates 188-byte TS packets, flagging sync loss on misalignment.
@@ -93,6 +168,14 @@ func (p *Parser) walkTS(now time.Time, b []byte) {
 func (p *Parser) parsePacket(now time.Time, pkt []byte) {
 	p.stats.TSPackets.Add(1)
 
+	// transport_error_indicator: an upstream demod flagged uncorrectable errors.
+	// The packet's contents are unreliable, so count it and skip parsing rather
+	// than let a corrupt header pollute per-PID continuity state.
+	if pkt[1]&0x80 != 0 {
+		p.stats.TransportErrors.Add(1)
+		return
+	}
+
 	pid := uint16(pkt[1]&0x1f)<<8 | uint16(pkt[2])
 	tsc := (pkt[3] >> 6) & 0x03
 	afc := (pkt[3] >> 4) & 0x03
@@ -103,6 +186,7 @@ func (p *Parser) parsePacket(now time.Time, pkt []byte) {
 		p.stats.SetScrambled(true)
 	}
 	if pid == nullPID {
+		p.stats.NullPackets.Add(1)
 		return
 	}
 	// afc == 0x00 is a reserved/illegal adaptation_field_control value. Such a
@@ -112,6 +196,15 @@ func (p *Parser) parsePacket(now time.Time, pkt []byte) {
 		return
 	}
 	p.checkContinuity(pid, cc, hasPayload, afc, pkt)
+	if pid == p.pcrPID {
+		p.maybeFeedPCR(now, afc, pkt)
+	}
+	// PID_error liveness: any packet on an advertised elementary PID refreshes
+	// that component's last-seen time. Cheap map lookup; the tracked set is tiny.
+	if _, tracked := p.componentOwner[pid]; tracked {
+		p.lastComponent[pid] = now
+		p.publishComponents()
+	}
 	p.checkTables(now, pid, pkt)
 }
 
@@ -125,6 +218,10 @@ func (p *Parser) checkContinuity(pid uint16, cc uint8, hasPayload bool, afc uint
 		if len(pkt) > 5 && pkt[4] > 0 {
 			discontinuity = pkt[5]&0x80 != 0 // discontinuity_indicator
 		}
+	}
+
+	if discontinuity {
+		p.stats.Discontinuities.Add(1)
 	}
 
 	last, seen := p.lastCC[pid]
@@ -243,15 +340,187 @@ func (p *Parser) checkTables(now time.Time, pid uint16, pkt []byte) {
 		}
 		for id := range p.lastPMT {
 			if !next[id] {
-				delete(p.lastPMT, id) // no longer advertised: stop tracking it
+				delete(p.lastPMT, id)  // no longer advertised: stop tracking it
+				p.dropComponentsOf(id) // and its elementary streams
 			}
 		}
 		p.pmtPIDs = next
 		p.publishOldestPMT()
 		return
 	}
-	p.lastPMT[pid] = now // isPMT: refresh freshness
+	// isPMT: refresh PMT freshness and rebuild this PMT's component set.
+	p.lastPMT[pid] = now
 	p.publishOldestPMT()
+	p.parsePMTComponents(now, pid, pkt, tidIdx, secEnd)
+}
+
+// dropComponentsOf removes every component advertised by pmtPID from tracking,
+// used when a PAT lineup change prunes that PMT.
+func (p *Parser) dropComponentsOf(pmtPID uint16) {
+	for es, owner := range p.componentOwner {
+		if owner == pmtPID {
+			delete(p.componentOwner, es)
+			delete(p.lastComponent, es)
+		}
+	}
+	p.publishComponents()
+}
+
+// parsePMTComponents walks the validated PMT section's elementary-stream loop and
+// rebuilds the set of components owned by this PMT PID. The section is already
+// CRC-checked by the caller, so the bytes are trusted. Layout from tidIdx
+// (table_id): +3..+4 program_number, +5 version, +6/+7 section numbers, +8..+9
+// PCR_PID, +10..+11 program_info_length, then program-info descriptors, then the
+// ES loop of {stream_type(1), elementary_PID(13), ES_info_length(12), descriptors}
+// up to the 4-byte CRC. Only the elementary PIDs (video/audio/data) are tracked —
+// these are what go silent on a black/silent-screen fault.
+func (p *Parser) parsePMTComponents(now time.Time, pmtPID uint16, pkt []byte, tidIdx, secEnd int) {
+	if tidIdx+12 > len(pkt) {
+		return
+	}
+	// PCR_PID (13 bits at +8..+9) drives P2 PCR timing. A change of source
+	// (new PMT or program) re-baselines the jitter rather than spiking it.
+	if pcrPID := uint16(pkt[tidIdx+8]&0x1f)<<8 | uint16(pkt[tidIdx+9]); pcrPID != p.pcrPID {
+		p.pcrPID = pcrPID
+		p.pcrInit = false
+		p.pcrJitter = 0
+	}
+	progInfoLen := int(pkt[tidIdx+10]&0x0f)<<8 | int(pkt[tidIdx+11])
+	i := tidIdx + 12 + progInfoLen
+	esEnd := secEnd - 4 // stop before CRC_32
+
+	// Rebuild: drop this PMT's prior components, then add the current ones. A
+	// component that disappears here is pruned, so a removed PID stops counting.
+	for es, owner := range p.componentOwner {
+		if owner == pmtPID {
+			delete(p.componentOwner, es)
+		}
+	}
+	for i+5 <= esEnd {
+		streamType := pkt[i]
+		esPID := uint16(pkt[i+1]&0x1f)<<8 | uint16(pkt[i+2])
+		esInfoLen := int(pkt[i+3]&0x0f)<<8 | int(pkt[i+4])
+		i += 5 + esInfoLen
+		// Only video/audio are continuous; subtitle/teletext/data PIDs (carried as
+		// PES-private stream_type 0x06 etc.) legitimately idle for seconds-to-
+		// minutes, so tracking them would false-fire a liveness timeout. Video
+		// going silent is the black-screen signal that matters.
+		if !isContinuousStreamType(streamType) {
+			continue
+		}
+		p.componentOwner[esPID] = pmtPID
+		if _, ok := p.lastComponent[esPID]; !ok {
+			p.lastComponent[esPID] = now // seed so a newly advertised PID isn't instantly stale
+		}
+	}
+	// Prune last-seen entries no longer owned by any PMT.
+	for es := range p.lastComponent {
+		if _, ok := p.componentOwner[es]; !ok {
+			delete(p.lastComponent, es)
+		}
+	}
+	p.publishComponents()
+}
+
+// isContinuousStreamType reports whether a PMT stream_type denotes a video or
+// audio elementary stream — the components that flow continuously and whose
+// silence means a black or silent picture. Subtitle/teletext/data and the
+// ambiguous PES-private type 0x06 (DVB subtitles, teletext, sometimes AC-3) are
+// excluded because they can idle legitimately; a 0x06 AC-3-only channel is not
+// tracked for audio, but its video PID still catches a black screen.
+func isContinuousStreamType(st byte) bool {
+	switch st {
+	case 0x01, 0x02, 0x10, 0x1b, 0x24, 0x27: // video: MPEG-1/2, MPEG-4, H.264, HEVC
+		return true
+	case 0x03, 0x04, 0x0f, 0x11, 0x1c, 0x81, 0x87: // audio: MPEG-1/2, AAC, MPEG-4, AC-3, E-AC-3
+		return true
+	}
+	return false
+}
+
+// publishComponents stores the oldest tracked component's last-seen time and the
+// tracked-component count into Stats. Oldest is what a staleness check needs; the
+// count surfaces a PID vanishing from the PMT. 0 timestamp means none tracked.
+func (p *Parser) publishComponents() {
+	var oldest int64
+	for _, t := range p.lastComponent {
+		if n := t.UnixNano(); oldest == 0 || n < oldest {
+			oldest = n
+		}
+	}
+	p.stats.SetComponentLastSeen(oldest)
+	p.stats.SetComponentsTracked(int64(len(p.lastComponent)))
+}
+
+const (
+	pcrClockHz      = 27_000_000 // PCR is a 27 MHz clock (90 kHz base x 300 + 9-bit extension)
+	pcrMaxRepetSec  = 0.1        // TR 101 290 P2: PCRs must repeat at least every 100 ms
+	pcrMaxNormalSec = 1.0        // a PCR delta beyond this is a reset, not jitter — re-baseline
+)
+
+// maybeFeedPCR extracts the Program Clock Reference from a packet on the PCR_PID
+// and feeds the timing model. The PCR sits in the adaptation field: pkt[4] is its
+// length, pkt[5] the flags (PCR_flag 0x10, discontinuity_indicator 0x80), and
+// pkt[6..11] the 33-bit base (90 kHz) plus 9-bit extension that combine into a
+// 42-bit 27 MHz reference.
+func (p *Parser) maybeFeedPCR(now time.Time, afc uint8, pkt []byte) {
+	if afc != 0x02 && afc != 0x03 { // no adaptation field
+		return
+	}
+	if len(pkt) < 12 || pkt[4] < 7 { // need flags + 6 PCR bytes
+		return
+	}
+	flags := pkt[5]
+	if flags&0x10 == 0 { // PCR_flag clear
+		return
+	}
+	base := uint64(pkt[6])<<25 | uint64(pkt[7])<<17 | uint64(pkt[8])<<9 |
+		uint64(pkt[9])<<1 | uint64(pkt[10])>>7
+	ext := uint64(pkt[10]&0x01)<<8 | uint64(pkt[11])
+	p.feedPCR(now, base*300+ext, flags&0x80 != 0)
+}
+
+// feedPCR measures the drift between the encoder's PCR clock and the kernel
+// arrival clock (TR 101 290 P2). It mirrors the RFC 3550 jitter EWMA using the
+// PCR as the media timestamp, and separately flags PCR_repetition errors (gaps
+// over 100 ms). A signalled discontinuity or an out-of-range PCR delta (encoder
+// reset, 42-bit wrap) re-baselines instead of registering a spurious spike.
+func (p *Parser) feedPCR(now time.Time, pcr uint64, discontinuity bool) {
+	if !p.pcrInit || discontinuity {
+		p.pcrInit = true
+		p.prevPCR = pcr
+		p.prevPCRArr = now
+		p.pcrJitter = 0
+		return
+	}
+
+	arrDeltaSec := now.Sub(p.prevPCRArr).Seconds()
+	if arrDeltaSec < 0 {
+		// Clock stepped backwards (CLOCK_REALTIME / NTP): re-baseline instead of
+		// counting a spurious repetition error or spiking the jitter.
+		p.prevPCR = pcr
+		p.prevPCRArr = now
+		p.pcrJitter = 0
+		return
+	}
+	if arrDeltaSec > pcrMaxRepetSec {
+		p.stats.PCRErrors.Add(1)
+	}
+
+	pcrDeltaSec := float64(int64(pcr)-int64(p.prevPCR)) / pcrClockHz
+	p.prevPCR = pcr
+	p.prevPCRArr = now
+	if pcrDeltaSec < 0 || pcrDeltaSec > pcrMaxNormalSec {
+		p.pcrJitter = 0 // reset, encoder discontinuity not flagged or clock wrap
+		return
+	}
+
+	d := arrDeltaSec - pcrDeltaSec
+	if d < 0 {
+		d = -d
+	}
+	p.pcrJitter += (d - p.pcrJitter) / 16
+	p.stats.SetPCRJitterNanos(uint64(p.pcrJitter * float64(time.Second)))
 }
 
 // publishOldestPMT stores the least-recently-seen tracked PMT's timestamp into
@@ -309,16 +578,19 @@ func (p *Parser) feedRTP(now time.Time, hdr RTPHeader) {
 		}
 	}
 
-	// RFC 3550 §6.4.1 interarrival jitter, kept in seconds.
+	// RFC 3550 §6.4.1 interarrival jitter, kept in seconds. A backward clock step
+	// (CLOCK_REALTIME / NTP) yields a negative arrival delta; skip that sample so
+	// it does not spike the EWMA, but still advance the baseline below.
 	if p.jitterInit {
-		arrivalSec := now.Sub(p.prevArr).Seconds()
-		tsDeltaSec := float64(int32(hdr.Timestamp-p.prevTS)) / rtpClockHz
-		d := arrivalSec - tsDeltaSec
-		if d < 0 {
-			d = -d
+		if arrivalSec := now.Sub(p.prevArr).Seconds(); arrivalSec >= 0 {
+			tsDeltaSec := float64(int32(hdr.Timestamp-p.prevTS)) / rtpClockHz
+			d := arrivalSec - tsDeltaSec
+			if d < 0 {
+				d = -d
+			}
+			p.jitter += (d - p.jitter) / 16
+			p.stats.SetRTPJitterNanos(uint64(p.jitter * float64(time.Second)))
 		}
-		p.jitter += (d - p.jitter) / 16
-		p.stats.SetRTPJitterNanos(uint64(p.jitter * float64(time.Second)))
 	}
 	p.jitterInit = true
 	p.prevArr = now

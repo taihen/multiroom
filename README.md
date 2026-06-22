@@ -10,10 +10,12 @@ a permanent, automated stand-in for "let's send a technician to plug in a box
 and see if the picture is fine."
 
 It watches the stream at the packet level only. It does **not** decode the
-picture or sound, so it can't catch a frozen or black screen. It can, though,
-catch the network problems that cause them (missing packets, signal dropouts,
-scrambling), and it's light enough to watch several channels at once on a Pi
-without overheating.
+picture or sound, so it can't judge picture quality (blockiness, or a frozen
+frame that's still being transmitted). It can, though, catch the things that
+take a channel off air — missing packets, signal dropouts, scrambling, encoder
+clock instability, and a video or audio track falling silent while the channel
+still nominally runs — and it's light enough to watch several channels at once
+on a Pi without overheating.
 
 > **New to the terminology?** A quick glossary is at the [bottom of this
 > page](#glossary). Terms like multicast, SSM, and TS packet are explained
@@ -86,13 +88,17 @@ you'll see no data.
 |---|---|
 | **Is the channel live right now?** | `multiroom_stream_up`, plus the time and byte count of the last data seen |
 | **Is the signal clean?** | sync loss, continuity errors, and scrambling counters |
+| **Is the fault upstream or local?** | transport errors (upstream demod flagged it) vs continuity errors / probe rx drops (local path) |
 | **Is the channel's structure intact?** | freshness of the PAT/PMT tables that describe what's in the stream |
-| **Are packets being lost? (RTP streams)** | loss, reordering, and jitter |
+| **Is a video/audio track silent? (black/silent screen)** | per-component PID liveness, even while the tables stay fresh |
+| **Is the timing stable?** | PCR clock jitter, arrival jitter (all transports), plus RTP loss/reorder/jitter |
+| **Has the encoder dropped bitrate?** | null-packet ratio |
 | **Is the probe itself keeping up?** | dropped packets in the receive buffer, failed channel join attempts |
 
 The health checks follow [ETSI TR 101 290](https://www.etsi.org/standards)
-Priority-1, the broadcast industry's baseline for "is this transport stream
-healthy". So the signals map to what monitoring gear in the field already uses.
+Priority-1 (and the key Priority-2 PCR timing checks), the broadcast industry's
+baseline for "is this transport stream healthy", so the signals map to what
+monitoring gear in the field already uses.
 
 The probe reports raw numbers. The thresholds (how stale is too stale, how many
 errors is a problem) live in your Prometheus alert rules, not baked into the
@@ -112,15 +118,24 @@ friendly `channel_label`).
 | `multiroom_received_datagrams_total` | counter | UDP packets received |
 | `multiroom_transport_info{type}` | gauge | Always 1. `type` is `udp` or `rtp` |
 | `multiroom_ts_packets_total` | counter | 188-byte TS packets parsed |
-| `multiroom_ts_sync_loss_total` | counter | Times the packet alignment was lost |
+| `multiroom_ts_sync_loss_total` | counter | TS alignment lost within a recognized datagram |
+| `multiroom_undetected_datagrams_total` | counter | Datagrams that were neither UDP/TS nor RTP/TS; 0 means every datagram's transport was recognized |
 | `multiroom_ts_continuity_errors_total` | counter | Continuity-counter errors (across all PIDs) |
+| `multiroom_ts_transport_errors_total` | counter | Packets with transport_error_indicator set; an upstream demod flagged uncorrectable errors (TR 101 290 P1) |
+| `multiroom_ts_null_packets_total` | counter | Null-PID (0x1FFF) stuffing packets; rising ratio to `ts_packets_total` signals an encoder bitrate drop |
+| `multiroom_ts_discontinuities_total` | counter | Signalled adaptation-field discontinuities (encoder splice/restart, PCR reset) |
 | `multiroom_ts_pat_last_seen_timestamp_seconds` | gauge | When a valid PAT table was last seen. Alert on `time() - this` |
 | `multiroom_ts_pmt_last_seen_timestamp_seconds` | gauge | When the oldest tracked PMT table was last seen. Alert on `time() - this` |
+| `multiroom_ts_component_oldest_last_seen_timestamp_seconds` | gauge | When the oldest advertised elementary stream (video/audio PID) was last seen. Alert on `time() - this` for black/silent screen (PID_error) |
+| `multiroom_ts_components_tracked` | gauge | Elementary PIDs the current PMT advertises; a drop means a component left the PMT |
 | `multiroom_ts_crc_errors_total` | counter | Table checksum (CRC_32) failures |
 | `multiroom_ts_scrambled` | gauge | 1 if scrambled (encrypted) packets were seen |
 | `multiroom_rtp_packets_lost_total` | counter | Lost packets, from sequence gaps (RTP only) |
 | `multiroom_rtp_reorder_total` | counter | Out-of-order packets (RTP only) |
-| `multiroom_rtp_jitter_seconds` | gauge | Arrival jitter, RFC 3550 (RTP only) |
+| `multiroom_rtp_jitter_seconds` | gauge | Media-clock interarrival jitter, RFC 3550 (RTP only) |
+| `multiroom_arrival_jitter_seconds` | gauge | Inter-arrival jitter from kernel receive timestamps (all transports, incl. UDP) |
+| `multiroom_pcr_jitter_seconds` | gauge | Drift between the PCR (27MHz encoder clock) and arrival (TR 101 290 P2); 0 if no PCR |
+| `multiroom_pcr_errors_total` | counter | PCR_repetition errors: successive PCRs more than 100ms apart (TR 101 290 P2) |
 | `multiroom_kernel_rx_drops_total` | counter | Packets the OS dropped because the buffer was full |
 | `multiroom_stream_join_errors_total` | counter | Failed attempts to join a channel |
 | `multiroom_stream_rejoins_total` | counter | Re-joins forced after `rejoin_after` of silence |
@@ -251,6 +266,13 @@ Tagged releases build the `.deb` package via goreleaser.
 - **RTP**: an optional wrapper around the TS packets that adds a sequence
   number and timestamp, which lets multiroom measure loss, reordering, and
   jitter precisely.
+- **PCR (Program Clock Reference)**: a 27 MHz timestamp the encoder embeds so
+  the receiver can lock its clock. Comparing it against arrival time reveals
+  timing drift (jitter) that predicts stutter before packets are actually lost.
+- **Component / elementary stream**: one track inside a channel — the video, an
+  audio language, subtitles — each on its own PID. A component going silent
+  while the tables stay fresh is the packet-level signature of a black or silent
+  screen.
 
 ## License
 

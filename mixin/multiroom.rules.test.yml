@@ -80,6 +80,78 @@ tests:
               summary: 'TS continuity errors on Up (2.00/s)'
               description: 'Continuity-counter errors while up — packet loss or corruption on the path. Cross-check multiroom:rx_drops:rate5m to rule out the probe.'
 
+  # ---- Upstream transport errors (TEI) gated on stream_up ----
+  - name: transport errors while up
+    interval: 1m
+    input_series:
+      # 120/min = 2/s, above the 1/s threshold, while up: must fire.
+      - series: 'multiroom_ts_transport_errors_total{name="ch1",channel="Up"}'
+        values: '0+120x10'
+      - series: 'multiroom_stream_up{name="ch1",channel="Up"}'
+        values: '1x10'
+      # Same rate but down: suppressed (paged as Down).
+      - series: 'multiroom_ts_transport_errors_total{name="ch2",channel="Down"}'
+        values: '0+120x10'
+      - series: 'multiroom_stream_up{name="ch2",channel="Down"}'
+        values: '0x10'
+    alert_rule_test:
+      - alertname: MultiroomTransportErrors
+        eval_time: 8m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              name: ch1
+              channel: Up
+            exp_annotations:
+              summary: 'Upstream transport errors on Up (2.00/s)'
+              description: 'TS packets carry transport_error_indicator — an upstream demod flagged uncorrectable errors. The fault is at or upstream of the source, not on the local multicast path.'
+
+  # ---- Arrival jitter high gated on stream_up ----
+  - name: arrival jitter high while up
+    interval: 1m
+    input_series:
+      - series: 'multiroom_arrival_jitter_seconds{name="ch1",channel="Up"}'
+        values: '0.08x10'
+      - series: 'multiroom_stream_up{name="ch1",channel="Up"}'
+        values: '1x10'
+    alert_rule_test:
+      - alertname: MultiroomArrivalJitterHigh
+        eval_time: 8m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              name: ch1
+              channel: Up
+            exp_annotations:
+              summary: 'Arrival jitter > 50ms on Up (0.080s)'
+              description: 'High inter-arrival jitter from kernel timestamps — bursty delivery or source stalls. Sustained jitter stresses STB buffering and can precede visible stutter even while packet loss stays zero.'
+
+  # ---- Undetected framing gated on stream_up ----
+  - name: undetected framing while up
+    interval: 1m
+    input_series:
+      # 60/min = 1/s of unparseable datagrams while up: must fire.
+      - series: 'multiroom_undetected_datagrams_total{name="ch1",channel="Up"}'
+        values: '0+60x10'
+      - series: 'multiroom_stream_up{name="ch1",channel="Up"}'
+        values: '1x10'
+      # Same rate but the stream is down: paged as Down, must be suppressed here.
+      - series: 'multiroom_undetected_datagrams_total{name="ch2",channel="Down"}'
+        values: '0+60x10'
+      - series: 'multiroom_stream_up{name="ch2",channel="Down"}'
+        values: '0x10'
+    alert_rule_test:
+      - alertname: MultiroomUndetectedFraming
+        eval_time: 8m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              name: ch1
+              channel: Up
+            exp_annotations:
+              summary: 'Unrecognized framing on Up (1.00/s)'
+              description: 'Datagrams are arriving but are neither UDP/TS nor RTP/TS, so none are parsed — check the source transport and payload type for this group.'
+
   # ---- PSI timeout gated on up; staleness derived from last-seen timestamps ----
   # A frozen last-seen timestamp goes stale as time() advances; a timestamp that
   # tracks wall clock (0+60x10, +60s per 1m sample) stays fresh. Here PAT is
@@ -121,6 +193,41 @@ tests:
         eval_time: 8m
         exp_alerts: []
 
+  # ---- Component (PID_error) loss gated on up; black/silent screen ----
+  # The component last-seen timestamp is frozen (stale) while the stream is up and
+  # PAT/PMT would still be fresh: an advertised PID went silent. Must fire.
+  - name: component loss while up
+    interval: 1m
+    input_series:
+      - series: 'multiroom_ts_component_oldest_last_seen_timestamp_seconds{name="ch1",channel="Up"}'
+        values: '0x10'
+      - series: 'multiroom_stream_up{name="ch1",channel="Up"}'
+        values: '1x10'
+    alert_rule_test:
+      - alertname: MultiroomComponentLoss
+        eval_time: 8m
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              name: ch1
+              channel: Up
+            exp_annotations:
+              summary: 'Component PID silent on Up'
+              description: 'An advertised elementary stream stopped while PAT/PMT stay fresh — likely a black or silent picture. Check the encoder/groomer for the affected program.'
+
+  # All components fresh while up (timestamp tracks wall clock): no alert.
+  - name: components fresh while up does not alert
+    interval: 1m
+    input_series:
+      - series: 'multiroom_ts_component_oldest_last_seen_timestamp_seconds{name="ch1",channel="Up"}'
+        values: '0+60x10'
+      - series: 'multiroom_stream_up{name="ch1",channel="Up"}'
+        values: '1x10'
+    alert_rule_test:
+      - alertname: MultiroomComponentLoss
+        eval_time: 8m
+        exp_alerts: []
+
   # ---- Probe-induced rx drops ----
   - name: kernel rx drops
     interval: 1m
@@ -138,6 +245,55 @@ tests:
             exp_annotations:
               summary: 'Probe dropping datagrams on Up'
               description: 'Kernel receive-buffer overflow (1.0/s). This is local to the probe, not the network — raise net.core.rmem_max.'
+
+  # ---- PCR clock jitter high ----
+  - name: pcr jitter high
+    interval: 1m
+    input_series:
+      - series: 'multiroom_pcr_jitter_seconds{name="ch1",channel="Up"}'
+        values: '0.02x10'
+    alert_rule_test:
+      - alertname: MultiroomPCRJitterHigh
+        eval_time: 8m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              name: ch1
+              channel: Up
+            exp_annotations:
+              summary: 'PCR jitter > 10ms on Up (0.0200s)'
+              description: 'Encoder-clock drift against arrival (TR 101 290 P2). Sustained PCR jitter breaks decoder clock recovery and is the earliest precise predictor of visible stutter.'
+
+  # PCR jitter below threshold (and a PCR-less stream reading 0) must not alert.
+  - name: pcr jitter ok does not alert
+    interval: 1m
+    input_series:
+      - series: 'multiroom_pcr_jitter_seconds{name="ch1",channel="Up"}'
+        values: '0x10'
+    alert_rule_test:
+      - alertname: MultiroomPCRJitterHigh
+        eval_time: 8m
+        exp_alerts: []
+
+  # ---- PCR repetition errors gated on up ----
+  - name: pcr repetition errors while up
+    interval: 1m
+    input_series:
+      - series: 'multiroom_pcr_errors_total{name="ch1",channel="Up"}'
+        values: '0+60x10'
+      - series: 'multiroom_stream_up{name="ch1",channel="Up"}'
+        values: '1x10'
+    alert_rule_test:
+      - alertname: MultiroomPCRErrors
+        eval_time: 8m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              name: ch1
+              channel: Up
+            exp_annotations:
+              summary: 'PCR repetition errors on Up (1.00/s)'
+              description: 'PCRs arriving more than 100ms apart — the decoder cannot recover the clock reliably. Check the encoder/mux PCR insertion and the path for bursting.'
 
   # ---- Empty config after a bad reload ----
   - name: no streams configured
