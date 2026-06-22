@@ -48,6 +48,16 @@ type Parser struct {
 	// for TR 101 290 PID_error.
 	componentOwner map[uint16]uint16
 	lastComponent  map[uint16]time.Time
+
+	// PCR clock tracking (TR 101 290 P2). pcrPID is the PCR-carrying PID the latest
+	// PMT names (nullPID = none yet). The jitter is the EWMA drift between the PCR
+	// clock (27 MHz) and kernel arrival times; pcrInit/prevPCR/prevPCRArr hold the
+	// baseline. Reset on a signalled discontinuity or an unflagged PCR jump.
+	pcrPID     uint16
+	pcrInit    bool
+	prevPCR    uint64
+	prevPCRArr time.Time
+	pcrJitter  float64
 }
 
 // ResetLink clears the link-layer parse baseline (per-PID continuity and RTP
@@ -64,6 +74,8 @@ func (p *Parser) ResetLink() {
 	p.arrInit = false
 	p.gapInit = false
 	p.arrJitter = 0
+	p.pcrInit = false
+	p.pcrJitter = 0
 }
 
 // NewParser returns a parser writing into st.
@@ -76,6 +88,7 @@ func NewParser(st *Stats) *Parser {
 		lastPMT:        make(map[uint16]time.Time),
 		componentOwner: make(map[uint16]uint16),
 		lastComponent:  make(map[uint16]time.Time),
+		pcrPID:         nullPID, // none until a PMT names one
 	}
 }
 
@@ -176,6 +189,9 @@ func (p *Parser) parsePacket(now time.Time, pkt []byte) {
 		return
 	}
 	p.checkContinuity(pid, cc, hasPayload, afc, pkt)
+	if pid == p.pcrPID {
+		p.maybeFeedPCR(now, afc, pkt)
+	}
 	// PID_error liveness: any packet on an advertised elementary PID refreshes
 	// that component's last-seen time. Cheap map lookup; the tracked set is tiny.
 	if _, tracked := p.componentOwner[pid]; tracked {
@@ -355,6 +371,13 @@ func (p *Parser) parsePMTComponents(now time.Time, pmtPID uint16, pkt []byte, ti
 	if tidIdx+12 > len(pkt) {
 		return
 	}
+	// PCR_PID (13 bits at +8..+9) drives P2 PCR timing. A change of source
+	// (new PMT or program) re-baselines the jitter rather than spiking it.
+	if pcrPID := uint16(pkt[tidIdx+8]&0x1f)<<8 | uint16(pkt[tidIdx+9]); pcrPID != p.pcrPID {
+		p.pcrPID = pcrPID
+		p.pcrInit = false
+		p.pcrJitter = 0
+	}
 	progInfoLen := int(pkt[tidIdx+10]&0x0f)<<8 | int(pkt[tidIdx+11])
 	i := tidIdx + 12 + progInfoLen
 	esEnd := secEnd - 4 // stop before CRC_32
@@ -420,6 +443,69 @@ func (p *Parser) publishComponents() {
 	}
 	p.stats.SetComponentLastSeen(oldest)
 	p.stats.SetComponentsTracked(int64(len(p.lastComponent)))
+}
+
+const (
+	pcrClockHz      = 27_000_000 // PCR is a 27 MHz clock (90 kHz base x 300 + 9-bit extension)
+	pcrMaxRepetSec  = 0.1        // TR 101 290 P2: PCRs must repeat at least every 100 ms
+	pcrMaxNormalSec = 1.0        // a PCR delta beyond this is a reset, not jitter — re-baseline
+)
+
+// maybeFeedPCR extracts the Program Clock Reference from a packet on the PCR_PID
+// and feeds the timing model. The PCR sits in the adaptation field: pkt[4] is its
+// length, pkt[5] the flags (PCR_flag 0x10, discontinuity_indicator 0x80), and
+// pkt[6..11] the 33-bit base (90 kHz) plus 9-bit extension that combine into a
+// 42-bit 27 MHz reference.
+func (p *Parser) maybeFeedPCR(now time.Time, afc uint8, pkt []byte) {
+	if afc != 0x02 && afc != 0x03 { // no adaptation field
+		return
+	}
+	if len(pkt) < 12 || pkt[4] < 7 { // need flags + 6 PCR bytes
+		return
+	}
+	flags := pkt[5]
+	if flags&0x10 == 0 { // PCR_flag clear
+		return
+	}
+	base := uint64(pkt[6])<<25 | uint64(pkt[7])<<17 | uint64(pkt[8])<<9 |
+		uint64(pkt[9])<<1 | uint64(pkt[10])>>7
+	ext := uint64(pkt[10]&0x01)<<8 | uint64(pkt[11])
+	p.feedPCR(now, base*300+ext, flags&0x80 != 0)
+}
+
+// feedPCR measures the drift between the encoder's PCR clock and the kernel
+// arrival clock (TR 101 290 P2). It mirrors the RFC 3550 jitter EWMA using the
+// PCR as the media timestamp, and separately flags PCR_repetition errors (gaps
+// over 100 ms). A signalled discontinuity or an out-of-range PCR delta (encoder
+// reset, 42-bit wrap) re-baselines instead of registering a spurious spike.
+func (p *Parser) feedPCR(now time.Time, pcr uint64, discontinuity bool) {
+	if !p.pcrInit || discontinuity {
+		p.pcrInit = true
+		p.prevPCR = pcr
+		p.prevPCRArr = now
+		p.pcrJitter = 0
+		return
+	}
+
+	arrDeltaSec := now.Sub(p.prevPCRArr).Seconds()
+	if arrDeltaSec > pcrMaxRepetSec {
+		p.stats.PCRErrors.Add(1)
+	}
+
+	pcrDeltaSec := float64(int64(pcr)-int64(p.prevPCR)) / pcrClockHz
+	p.prevPCR = pcr
+	p.prevPCRArr = now
+	if pcrDeltaSec < 0 || pcrDeltaSec > pcrMaxNormalSec {
+		p.pcrJitter = 0 // reset, encoder discontinuity not flagged or clock wrap
+		return
+	}
+
+	d := arrDeltaSec - pcrDeltaSec
+	if d < 0 {
+		d = -d
+	}
+	p.pcrJitter += (d - p.pcrJitter) / 16
+	p.stats.SetPCRJitterNanos(uint64(p.pcrJitter * float64(time.Second)))
 }
 
 // publishOldestPMT stores the least-recently-seen tracked PMT's timestamp into

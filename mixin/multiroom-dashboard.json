@@ -177,11 +177,11 @@
       ]
     },
     {
-      "title": "Jitter (RTP media-clock & arrival)",
+      "title": "Jitter (PCR clock, RTP media-clock & arrival)",
       "type": "timeseries",
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
-      "description": "Two jitter signals. RTP media-clock jitter (RFC 3550) exists only for RTP streams. Arrival jitter is derived from kernel receive timestamps and exists for every transport, so plain UDP/TS channels (which have no sequence numbers) still get a timing signal — rising arrival jitter flags bursty delivery or source stalls before they become packet loss.",
+      "description": "Three timing signals. PCR jitter (TR 101 290 P2) is the drift between the encoder's 27MHz clock and arrival — the most precise stutter predictor, present whenever the stream carries PCR. RTP media-clock jitter (RFC 3550) exists only for RTP. Arrival jitter (kernel timestamps) exists for every transport, so plain UDP/TS still gets a timing signal. Rising jitter flags bursty delivery or clock instability before it becomes loss.",
       "fieldConfig": {
         "defaults": {
           "unit": "s",
@@ -201,6 +201,12 @@
           "expr": "multiroom_arrival_jitter_seconds{name=~\"$name\", instance=~\"$instance\"}",
           "legendFormat": "arrival {{channel}} · {{instance}}",
           "refId": "B"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "multiroom_pcr_jitter_seconds{name=~\"$name\", instance=~\"$instance\"}",
+          "legendFormat": "PCR {{channel}} · {{instance}}",
+          "refId": "C"
         }
       ]
     },
@@ -374,6 +380,12 @@
           "expr": "rate(multiroom_ts_discontinuities_total{name=~\"$name\", instance=~\"$instance\"}[5m])",
           "legendFormat": "discontinuity {{channel}} · {{instance}}",
           "refId": "C"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "rate(multiroom_pcr_errors_total{name=~\"$name\", instance=~\"$instance\"}[5m])",
+          "legendFormat": "PCR repetition {{channel}} · {{instance}}",
+          "refId": "D"
         }
       ]
     },

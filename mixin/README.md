@@ -107,6 +107,13 @@ incorrectly. The rules exist to get them right once:
   exists for UDP and RTP alike; `MultiroomArrivalJitterHigh` gives UDP channels a
   timing alert they otherwise could not have.
 
+- **PCR timing is the precise stutter predictor.** `pcr_jitter_seconds` (TR 101
+  290 P2) measures drift between the encoder's 27 MHz clock and kernel arrival,
+  removing the legitimate media-pacing component arrival jitter still contains —
+  so its threshold (`MultiroomPCRJitterHigh`, 10ms) is much tighter.
+  `pcr_errors_total` counts PCR_repetition violations (gaps over 100 ms). Both are
+  0 when the stream carries no PCR, so neither false-fires on a PCR-less stream.
+
 - **RTP series are RTP-only.** `rtp_*` metrics exist only when the stream is RTP,
   and the rules compare the series directly, which naturally selects only RTP
   streams (UDP streams have no such series to match).
@@ -124,6 +131,7 @@ Thresholds are deliberately conservative defaults. Adjust per deployment:
 | `MultiroomTransportErrors` | `> 1` err/s for 5m | upstream-feed error tolerance |
 | `MultiroomArrivalJitterHigh` | `> 0.05` s for 5m | delivery burstiness headroom |
 | `MultiroomComponentLoss` | `> 2` s component age for 5m | per-PID silence tolerance |
+| `MultiroomPCRJitterHigh` | `> 0.01` s for 5m | encoder-clock stability headroom |
 | `MultiroomUndetectedFraming` | `> 0` /s for 5m | any unrecognized framing is a fault |
 | `MultiroomMembershipFlapping` | `>= 3` rejoins / 15m | flap sensitivity |
 | `MultiroomRTPJitterHigh` | `> 0.05` s for 5m | STB buffer headroom |

@@ -43,6 +43,7 @@ type Collector struct {
 	teiErr       *prometheus.Desc
 	nullPkts     *prometheus.Desc
 	discont      *prometheus.Desc
+	pcrErr       *prometheus.Desc
 	patLastSeen  *prometheus.Desc
 	pmtLastSeen  *prometheus.Desc
 	compLastSeen *prometheus.Desc
@@ -56,6 +57,7 @@ type Collector struct {
 	rtpReord     *prometheus.Desc
 	rtpJitter    *prometheus.Desc
 	arrJitter    *prometheus.Desc
+	pcrJitter    *prometheus.Desc
 	transport    *prometheus.Desc
 }
 
@@ -83,6 +85,7 @@ func New(src Source, staleTimeout time.Duration, nowFn func() time.Time) *Collec
 		teiErr:       desc("ts_transport_errors_total", "TS packets with transport_error_indicator set; an upstream demod flagged uncorrectable errors (TR 101 290 P1)."),
 		nullPkts:     desc("ts_null_packets_total", "Null-PID (0x1FFF) stuffing packets; a rising ratio to ts_packets_total signals an encoder bitrate drop."),
 		discont:      desc("ts_discontinuities_total", "Adaptation-field discontinuity_indicator occurrences (encoder splice/restart, PCR reset)."),
+		pcrErr:       desc("pcr_errors_total", "PCR_repetition errors: successive PCRs more than 100ms apart, breaking decoder clock recovery (TR 101 290 P2)."),
 		patLastSeen:  desc("ts_pat_last_seen_timestamp_seconds", "Unix time a CRC-valid PAT was last seen; alert on time()-this (TR 101 290)."),
 		pmtLastSeen:  desc("ts_pmt_last_seen_timestamp_seconds", "Unix time the oldest tracked PMT was last seen; alert on time()-this (TR 101 290)."),
 		compLastSeen: desc("ts_component_oldest_last_seen_timestamp_seconds", "Unix time the oldest advertised elementary stream (video/audio/data PID) was last seen; alert on time()-this for PID_error / black-screen (TR 101 290 P1)."),
@@ -96,6 +99,7 @@ func New(src Source, staleTimeout time.Duration, nowFn func() time.Time) *Collec
 		rtpReord:     desc("rtp_reorder_total", "RTP packets received out of order."),
 		rtpJitter:    desc("rtp_jitter_seconds", "RFC 3550 media-clock interarrival jitter, seconds (RTP only)."),
 		arrJitter:    desc("arrival_jitter_seconds", "EWMA inter-arrival jitter from kernel receive timestamps, seconds (all transports, incl. plain UDP)."),
+		pcrJitter:    desc("pcr_jitter_seconds", "EWMA drift between the PCR (27MHz encoder clock) and kernel arrival times, seconds (TR 101 290 P2)."),
 		transport:    desc("transport_info", "Detected transport (value always 1).", "type"),
 	}
 }
@@ -137,9 +141,13 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 		ct(c.teiErr, snap.TransportErrors)
 		ct(c.nullPkts, snap.NullPackets)
 		ct(c.discont, snap.Discontinuities)
+		ct(c.pcrErr, snap.PCRErrors)
 		// Arrival jitter is derived from kernel receive timestamps and so exists
 		// for every transport, unlike rtp_jitter_seconds (media-clock, RTP only).
 		g(c.arrJitter, float64(snap.ArrivalJitterNanos)/1e9)
+		// PCR jitter is the encoder-clock vs arrival-clock drift; 0 when the stream
+		// carries no PCR (so it never false-trips a threshold alert).
+		g(c.pcrJitter, float64(snap.PCRJitterNanos)/1e9)
 		// Freshness timestamps: emit only once seen (0 => never), so a stream that
 		// has not yet produced a PAT/PMT has no series rather than a 1970 epoch
 		// that would read as infinitely stale.

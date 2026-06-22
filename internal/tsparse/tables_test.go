@@ -131,6 +131,102 @@ func TestComponentSparsePIDsExcluded(t *testing.T) {
 	}
 }
 
+// pmtPacketPCR builds a PMT naming pcrPID as the PCR_PID and advertising it as a
+// video elementary stream.
+func pmtPacketPCR(pmtPID, pcrPID uint16) []byte {
+	p := tsPacket(pmtPID, true, 0)
+	p[1] |= 0x40
+	t := 5
+	p[4] = 0x00
+	p[t] = 0x02
+	p[t+8] = 0xE0 | byte(pcrPID>>8&0x1f) // PCR_PID
+	p[t+9] = byte(pcrPID & 0xff)
+	p[t+10] = 0xF0 // program_info_length = 0
+	p[t+11] = 0x00
+	p[t+12] = 0x1b // stream_type H.264 (video) for the PCR PID
+	p[t+13] = 0xE0 | byte(pcrPID>>8&0x1f)
+	p[t+14] = byte(pcrPID & 0xff)
+	p[t+15] = 0xF0
+	p[t+16] = 0x00
+	finalizeSection(p, t, 9+5)
+	return p
+}
+
+// pcrPacket builds a packet on pid carrying the given 27 MHz PCR in its
+// adaptation field, optionally flagging a discontinuity.
+func pcrPacket(pid uint16, pcr27MHz uint64, discontinuity bool) []byte {
+	p := tsPacket(pid, true, 0)
+	p[3] = (0x03 << 4) | (p[3] & 0x0f) // adaptation_field + payload
+	p[4] = 7                           // adaptation_field_length: flags + 6 PCR bytes
+	flags := byte(0x10)                // PCR_flag
+	if discontinuity {
+		flags |= 0x80
+	}
+	p[5] = flags
+	base := pcr27MHz / 300
+	ext := pcr27MHz % 300
+	p[6] = byte(base >> 25)
+	p[7] = byte(base >> 17)
+	p[8] = byte(base >> 9)
+	p[9] = byte(base >> 1)
+	p[10] = byte((base&0x01)<<7) | 0x7e | byte((ext>>8)&0x01) // reserved bits set
+	p[11] = byte(ext & 0xff)
+	return p
+}
+
+// PCR drift registers when arrival spacing diverges from the PCR-clock spacing,
+// and matched spacing keeps it near zero.
+func TestPCRJitter(t *testing.T) {
+	st := &Stats{}
+	p := NewParser(st)
+	now := time.Unix(1_700_000_000, 0)
+	const pcrPID = 0x0200
+	p.Feed(now, udpDatagram(patPacket(0x0100)))
+	p.Feed(now, udpDatagram(pmtPacketPCR(0x0100, pcrPID)))
+
+	// 40 ms of PCR = 0.04 * 27e6 = 1_080_000 ticks.
+	const step = 1_080_000
+	pcr := uint64(10_000_000)
+	// Baseline + a matched sample (arrival 40ms == PCR 40ms): jitter stays ~0.
+	p.Feed(now.Add(40*time.Millisecond), udpDatagram(pcrPacket(pcrPID, pcr+step, false)))
+	// Mismatched sample: arrival advances 80ms but PCR only 40ms -> 40ms drift.
+	p.Feed(now.Add(120*time.Millisecond), udpDatagram(pcrPacket(pcrPID, pcr+2*step, false)))
+	if got := st.Snapshot().PCRJitterNanos; got == 0 {
+		t.Error("PCRJitterNanos = 0, want > 0 after arrival/PCR divergence")
+	}
+}
+
+// A PCR gap over 100 ms is a TR 101 290 P2 PCR_repetition error.
+func TestPCRRepetitionError(t *testing.T) {
+	st := &Stats{}
+	p := NewParser(st)
+	now := time.Unix(1_700_000_000, 0)
+	const pcrPID = 0x0200
+	p.Feed(now, udpDatagram(patPacket(0x0100)))
+	p.Feed(now, udpDatagram(pmtPacketPCR(0x0100, pcrPID)))
+	p.Feed(now, udpDatagram(pcrPacket(pcrPID, 10_000_000, false)))                           // baseline
+	p.Feed(now.Add(150*time.Millisecond), udpDatagram(pcrPacket(pcrPID, 14_050_000, false))) // 150ms gap
+	if got := st.Snapshot().PCRErrors; got != 1 {
+		t.Errorf("PCRErrors = %d, want 1 (150ms > 100ms repetition limit)", got)
+	}
+}
+
+// A signalled discontinuity re-baselines the PCR clock instead of spiking jitter.
+func TestPCRDiscontinuityResets(t *testing.T) {
+	st := &Stats{}
+	p := NewParser(st)
+	now := time.Unix(1_700_000_000, 0)
+	const pcrPID = 0x0200
+	p.Feed(now, udpDatagram(patPacket(0x0100)))
+	p.Feed(now, udpDatagram(pmtPacketPCR(0x0100, pcrPID)))
+	p.Feed(now.Add(40*time.Millisecond), udpDatagram(pcrPacket(pcrPID, 1_080_000, false)))
+	// Large PCR jump but flagged discontinuous: must reset, not register jitter.
+	p.Feed(now.Add(80*time.Millisecond), udpDatagram(pcrPacket(pcrPID, 999_000_000, true)))
+	if got := st.Snapshot().PCRJitterNanos; got != 0 {
+		t.Errorf("PCRJitterNanos = %d, want 0 (discontinuity re-baselines)", got)
+	}
+}
+
 // A PMT advertising elementary PIDs registers them, and a packet on a component
 // PID refreshes its freshness; the oldest is published for PID_error.
 func TestComponentLivenessTracked(t *testing.T) {

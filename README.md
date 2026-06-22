@@ -128,6 +128,8 @@ friendly `channel_label`).
 | `multiroom_rtp_reorder_total` | counter | Out-of-order packets (RTP only) |
 | `multiroom_rtp_jitter_seconds` | gauge | Media-clock interarrival jitter, RFC 3550 (RTP only) |
 | `multiroom_arrival_jitter_seconds` | gauge | Inter-arrival jitter from kernel receive timestamps (all transports, incl. UDP) |
+| `multiroom_pcr_jitter_seconds` | gauge | Drift between the PCR (27MHz encoder clock) and arrival (TR 101 290 P2); 0 if no PCR |
+| `multiroom_pcr_errors_total` | counter | PCR_repetition errors: successive PCRs more than 100ms apart (TR 101 290 P2) |
 | `multiroom_kernel_rx_drops_total` | counter | Packets the OS dropped because the buffer was full |
 | `multiroom_stream_join_errors_total` | counter | Failed attempts to join a channel |
 | `multiroom_stream_rejoins_total` | counter | Re-joins forced after `rejoin_after` of silence |

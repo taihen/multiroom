@@ -219,6 +219,40 @@ groups:
             High interarrival jitter (RFC 3550). Sustained jitter degrades STB
             buffering and shows up as visible stutter.
 
+      # PCR clock instability (TR 101 290 P2). pcr_jitter_seconds is the drift
+      # between the encoder's 27MHz clock and arrival; it removes the legitimate
+      # media-pacing component that arrival jitter still contains, so its threshold
+      # is much tighter. 0 when the stream carries no PCR, so this never fires on a
+      # PCR-less stream. The series is per-stream, so no stream_up gate is needed
+      # (a down stream stops updating it; the threshold simply stays un-crossed).
+      - alert: MultiroomPCRJitterHigh
+        expr: multiroom_pcr_jitter_seconds > 0.01
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'PCR jitter > 10ms on {{ $labels.channel }} ({{ $value | printf "%.4f" }}s)'
+          description: >-
+            Encoder-clock drift against arrival (TR 101 290 P2). Sustained PCR
+            jitter breaks decoder clock recovery and is the earliest precise
+            predictor of visible stutter.
+
+      # PCR repetition errors: successive PCRs more than 100ms apart (TR 101 290
+      # P2). Gated on stream_up so a full outage pages as Down, not this.
+      - alert: MultiroomPCRErrors
+        expr: |
+          rate(multiroom_pcr_errors_total[5m]) > 0
+          and on (name, channel) multiroom_stream_up == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: 'PCR repetition errors on {{ $labels.channel }} ({{ $value | printf "%.2f" }}/s)'
+          description: >-
+            PCRs arriving more than 100ms apart — the decoder cannot recover the
+            clock reliably. Check the encoder/mux PCR insertion and the path for
+            bursting.
+
       # The exporter is up but reports zero configured streams — almost always a
       # broken or empty config after a reload.
       - alert: MultiroomNoStreamsConfigured

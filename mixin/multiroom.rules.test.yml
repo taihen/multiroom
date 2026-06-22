@@ -246,6 +246,55 @@ tests:
               summary: 'Probe dropping datagrams on Up'
               description: 'Kernel receive-buffer overflow (1.0/s). This is local to the probe, not the network — raise net.core.rmem_max.'
 
+  # ---- PCR clock jitter high ----
+  - name: pcr jitter high
+    interval: 1m
+    input_series:
+      - series: 'multiroom_pcr_jitter_seconds{name="ch1",channel="Up"}'
+        values: '0.02x10'
+    alert_rule_test:
+      - alertname: MultiroomPCRJitterHigh
+        eval_time: 8m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              name: ch1
+              channel: Up
+            exp_annotations:
+              summary: 'PCR jitter > 10ms on Up (0.0200s)'
+              description: 'Encoder-clock drift against arrival (TR 101 290 P2). Sustained PCR jitter breaks decoder clock recovery and is the earliest precise predictor of visible stutter.'
+
+  # PCR jitter below threshold (and a PCR-less stream reading 0) must not alert.
+  - name: pcr jitter ok does not alert
+    interval: 1m
+    input_series:
+      - series: 'multiroom_pcr_jitter_seconds{name="ch1",channel="Up"}'
+        values: '0x10'
+    alert_rule_test:
+      - alertname: MultiroomPCRJitterHigh
+        eval_time: 8m
+        exp_alerts: []
+
+  # ---- PCR repetition errors gated on up ----
+  - name: pcr repetition errors while up
+    interval: 1m
+    input_series:
+      - series: 'multiroom_pcr_errors_total{name="ch1",channel="Up"}'
+        values: '0+60x10'
+      - series: 'multiroom_stream_up{name="ch1",channel="Up"}'
+        values: '1x10'
+    alert_rule_test:
+      - alertname: MultiroomPCRErrors
+        eval_time: 8m
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              name: ch1
+              channel: Up
+            exp_annotations:
+              summary: 'PCR repetition errors on Up (1.00/s)'
+              description: 'PCRs arriving more than 100ms apart — the decoder cannot recover the clock reliably. Check the encoder/mux PCR insertion and the path for bursting.'
+
   # ---- Empty config after a bad reload ----
   - name: no streams configured
     interval: 1m
