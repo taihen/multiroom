@@ -41,13 +41,29 @@
       {
         "current": {},
         "datasource": { "type": "prometheus", "uid": "${datasource}" },
-        "definition": "label_values(multiroom_stream_up, name)",
+        "definition": "label_values(multiroom_stream_up, instance)",
+        "includeAll": true,
+        "label": "Probe",
+        "multi": true,
+        "name": "instance",
+        "query": {
+          "query": "label_values(multiroom_stream_up, instance)",
+          "refId": "vars"
+        },
+        "refresh": 2,
+        "sort": 1,
+        "type": "query"
+      },
+      {
+        "current": {},
+        "datasource": { "type": "prometheus", "uid": "${datasource}" },
+        "definition": "label_values(multiroom_stream_up{instance=~\"$instance\"}, name)",
         "includeAll": true,
         "label": "Stream",
         "multi": true,
         "name": "name",
         "query": {
-          "query": "label_values(multiroom_stream_up, name)",
+          "query": "label_values(multiroom_stream_up{instance=~\"$instance\"}, name)",
           "refId": "vars"
         },
         "refresh": 2,
@@ -84,8 +100,8 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "multiroom_stream_up{name=~\"$name\"}",
-          "legendFormat": "{{channel}}",
+          "expr": "multiroom_stream_up{name=~\"$name\", instance=~\"$instance\"}",
+          "legendFormat": "{{channel}} · {{instance}}",
           "refId": "A"
         }
       ]
@@ -99,7 +115,7 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "multiroom_config_streams",
+          "expr": "sum(multiroom_config_streams{instance=~\"$instance\"})",
           "refId": "A"
         }
       ]
@@ -111,13 +127,13 @@
       "gridPos": { "h": 4, "w": 3, "x": 9, "y": 0 },
       "options": {
         "reduceOptions": { "calcs": ["lastNotNull"], "fields": "/^version$/" },
-        "textMode": "name",
+        "textMode": "value",
         "graphMode": "none"
       },
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "multiroom_build_info",
+          "expr": "multiroom_build_info{instance=~\"$instance\"}",
           "format": "table",
           "instant": true,
           "refId": "A"
@@ -131,16 +147,16 @@
       "gridPos": { "h": 4, "w": 12, "x": 12, "y": 0 },
       "options": {
         "reduceOptions": { "calcs": ["lastNotNull"], "fields": "/^type$/" },
-        "textMode": "name",
+        "textMode": "value",
         "graphMode": "none"
       },
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "multiroom_transport_info{name=~\"$name\"}",
+          "expr": "multiroom_transport_info{name=~\"$name\", instance=~\"$instance\"}",
           "format": "table",
           "instant": true,
-          "legendFormat": "{{channel}}",
+          "legendFormat": "{{channel}} · {{instance}}",
           "refId": "A"
         }
       ]
@@ -154,8 +170,8 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "rate(multiroom_received_bytes_total{name=~\"$name\"}[1m]) * 8",
-          "legendFormat": "{{channel}}",
+          "expr": "rate(multiroom_received_bytes_total{name=~\"$name\", instance=~\"$instance\"}[1m]) * 8",
+          "legendFormat": "{{channel}} · {{instance}}",
           "refId": "A"
         }
       ]
@@ -165,9 +181,11 @@
       "type": "timeseries",
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "description": "RTP streams only. Plain UDP/TS has no sequence numbers, so jitter is unmeasurable and this stays empty for UDP channels (transport = udp).",
       "fieldConfig": {
         "defaults": {
           "unit": "s",
+          "noValue": "N/A — RTP streams only",
           "custom": { "fillOpacity": 10 },
           "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "red", "value": 0.05 }] }
         }
@@ -175,8 +193,8 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "multiroom_rtp_jitter_seconds{name=~\"$name\"}",
-          "legendFormat": "{{channel}}",
+          "expr": "multiroom_rtp_jitter_seconds{name=~\"$name\", instance=~\"$instance\"}",
+          "legendFormat": "{{channel}} · {{instance}}",
           "refId": "A"
         }
       ]
@@ -190,8 +208,8 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "rate(multiroom_ts_continuity_errors_total{name=~\"$name\"}[5m])",
-          "legendFormat": "{{channel}}",
+          "expr": "rate(multiroom_ts_continuity_errors_total{name=~\"$name\", instance=~\"$instance\"}[5m])",
+          "legendFormat": "{{channel}} · {{instance}}",
           "refId": "A"
         }
       ]
@@ -205,20 +223,20 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "time() - multiroom_ts_pat_last_seen_timestamp_seconds{name=~\"$name\"}",
-          "legendFormat": "PAT age {{channel}}",
+          "expr": "time() - multiroom_ts_pat_last_seen_timestamp_seconds{name=~\"$name\", instance=~\"$instance\"}",
+          "legendFormat": "PAT age {{channel}} · {{instance}}",
           "refId": "A"
         },
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "time() - multiroom_ts_pmt_last_seen_timestamp_seconds{name=~\"$name\"}",
-          "legendFormat": "PMT age {{channel}}",
+          "expr": "time() - multiroom_ts_pmt_last_seen_timestamp_seconds{name=~\"$name\", instance=~\"$instance\"}",
+          "legendFormat": "PMT age {{channel}} · {{instance}}",
           "refId": "B"
         },
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "rate(multiroom_ts_crc_errors_total{name=~\"$name\"}[5m])",
-          "legendFormat": "CRC/s {{channel}}",
+          "expr": "rate(multiroom_ts_crc_errors_total{name=~\"$name\", instance=~\"$instance\"}[5m])",
+          "legendFormat": "CRC/s {{channel}} · {{instance}}",
           "refId": "C"
         }
       ]
@@ -228,18 +246,19 @@
       "type": "timeseries",
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "gridPos": { "h": 8, "w": 8, "x": 16, "y": 12 },
-      "fieldConfig": { "defaults": { "unit": "pps", "custom": { "fillOpacity": 10 } } },
+      "description": "RTP streams only. Loss and reorder need RTP sequence numbers; plain UDP/TS channels (transport = udp) leave this empty — out-of-order packets there surface as TS continuity errors instead.",
+      "fieldConfig": { "defaults": { "unit": "pps", "noValue": "N/A — RTP streams only", "custom": { "fillOpacity": 10 } } },
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "rate(multiroom_rtp_packets_lost_total{name=~\"$name\"}[5m])",
-          "legendFormat": "lost {{channel}}",
+          "expr": "rate(multiroom_rtp_packets_lost_total{name=~\"$name\", instance=~\"$instance\"}[5m])",
+          "legendFormat": "lost {{channel}} · {{instance}}",
           "refId": "A"
         },
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "rate(multiroom_rtp_reorder_total{name=~\"$name\"}[5m])",
-          "legendFormat": "reorder {{channel}}",
+          "expr": "rate(multiroom_rtp_reorder_total{name=~\"$name\", instance=~\"$instance\"}[5m])",
+          "legendFormat": "reorder {{channel}} · {{instance}}",
           "refId": "B"
         }
       ]
@@ -253,8 +272,8 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "rate(multiroom_kernel_rx_drops_total{name=~\"$name\"}[5m])",
-          "legendFormat": "{{channel}}",
+          "expr": "rate(multiroom_kernel_rx_drops_total{name=~\"$name\", instance=~\"$instance\"}[5m])",
+          "legendFormat": "{{channel}} · {{instance}}",
           "refId": "A"
         }
       ]
@@ -269,14 +288,14 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "increase(multiroom_stream_rejoins_total{name=~\"$name\"}[15m])",
-          "legendFormat": "rejoins {{channel}}",
+          "expr": "increase(multiroom_stream_rejoins_total{name=~\"$name\", instance=~\"$instance\"}[15m])",
+          "legendFormat": "rejoins {{channel}} · {{instance}}",
           "refId": "A"
         },
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "increase(multiroom_stream_join_errors_total{name=~\"$name\"}[15m])",
-          "legendFormat": "join errors {{channel}}",
+          "expr": "increase(multiroom_stream_join_errors_total{name=~\"$name\", instance=~\"$instance\"}[15m])",
+          "legendFormat": "join errors {{channel}} · {{instance}}",
           "refId": "B"
         }
       ]
@@ -290,8 +309,8 @@
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
-          "expr": "multiroom_ts_scrambled{name=~\"$name\"}",
-          "legendFormat": "{{channel}}",
+          "expr": "multiroom_ts_scrambled{name=~\"$name\", instance=~\"$instance\"}",
+          "legendFormat": "{{channel}} · {{instance}}",
           "refId": "A"
         }
       ]

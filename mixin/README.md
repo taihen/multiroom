@@ -9,7 +9,7 @@ getting wrong) what "unhealthy" means from the raw counters.
 |------|---------|
 | `multiroom.rules.yml` | Recording + alerting rules |
 | `multiroom.rules.test.yml` | `promtool` unit tests for the rules (run in CI) |
-| `multiroom-dashboard.json` | Grafana dashboard, templated by stream `name` |
+| `multiroom-dashboard.json` | Grafana dashboard, templated by probe (`instance`) and stream (`name`) |
 
 ## Install
 
