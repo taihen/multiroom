@@ -39,6 +39,15 @@ groups:
           rate(multiroom_rtp_packets_lost_total[5m])
           / clamp_min(rate(multiroom_received_datagrams_total[5m]), 1)
 
+      # TS packet-loss ratio: estimated lost packets (CC gap sizes) over TS
+      # packets delivered — works on plain UDP too, unlike the RTP ratio. This
+      # is the % figure provider MDI/MLR graphs boil down to, so it is the
+      # number to hold up against theirs in a loss dispute.
+      - record: multiroom:ts_loss:ratio5m
+        expr: |
+          rate(multiroom_ts_continuity_lost_packets_estimate_total[5m])
+          / clamp_min(rate(multiroom_ts_packets_total[5m]), 1)
+
   - name: multiroom-alerts
     rules:
       # Dead source/path: silent past stale_timeout AND not recovering by rejoin.
