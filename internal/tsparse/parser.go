@@ -144,7 +144,10 @@ func (p *Parser) Feed(now time.Time, dg []byte) {
 		p.feedRTP(now, hdr)
 	}
 	// MDI media bytes: complete TS packets only. Drops the RTP header and any
-	// partial trailing bytes (which walkTS flags as sync loss anyway).
+	// partial trailing bytes (which walkTS flags as sync loss anyway). Blocks
+	// past a mid-datagram sync loss stay counted even though walkTS skips them:
+	// those bytes did arrive, and one corrupt window's rate being marginally
+	// optimistic beats undercounting delivered media.
 	p.feedMDI(now, (len(dg)-off)/TSPacketSize*TSPacketSize)
 	p.walkTS(now, dg[off:])
 }
