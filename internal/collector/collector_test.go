@@ -87,7 +87,7 @@ func TestCollectorExposesMDI(t *testing.T) {
 
 	out, err := testutil.CollectAndFormat(c, expfmt.TypeTextPlain,
 		"multiroom_mdi_df_seconds", "multiroom_mdi_mlr_packets_per_second",
-		"multiroom_ts_cc_lost_packets_estimate_total")
+		"multiroom_ts_continuity_lost_packets_estimate_total")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +98,7 @@ func TestCollectorExposesMDI(t *testing.T) {
 	if !strings.Contains(got, `multiroom_mdi_mlr_packets_per_second{channel="X",name="x"} 3`) {
 		t.Errorf("missing MLR gauge:\n%s", got)
 	}
-	if !strings.Contains(got, `multiroom_ts_cc_lost_packets_estimate_total{channel="X",name="x"} 7`) {
+	if !strings.Contains(got, `multiroom_ts_continuity_lost_packets_estimate_total{channel="X",name="x"} 7`) {
 		t.Errorf("missing lost-packet estimate counter:\n%s", got)
 	}
 }
@@ -108,10 +108,16 @@ func TestCollectorOmitsMDIUntilFirstWindow(t *testing.T) {
 	src := StaticSource{{Name: "x", Group: "239.1.1.9", Stats: st}}
 	c := New(src, 5*time.Second, func() time.Time { return time.Unix(1_700_000_000, 0) })
 	out, _ := testutil.CollectAndFormat(c, expfmt.TypeTextPlain,
-		"multiroom_mdi_df_seconds", "multiroom_mdi_mlr_packets_per_second")
+		"multiroom_mdi_df_seconds", "multiroom_mdi_mlr_packets_per_second",
+		"multiroom_ts_continuity_lost_packets_estimate_total")
 	// No closed window yet: emitting DF=0/MLR=0 would read as a perfect stream
 	// that was never actually measured (same rule as PSI freshness).
 	if strings.Contains(string(out), "multiroom_mdi") {
 		t.Errorf("MDI gauges must not exist before the first window:\n%s", out)
+	}
+	// The lost-packet counter is a plain counter, not window-gated: it must
+	// exist at 0 from the start (counters may only ever start at 0).
+	if !strings.Contains(string(out), `multiroom_ts_continuity_lost_packets_estimate_total{channel="",name="x"} 0`) {
+		t.Errorf("lost-packet estimate counter must exist at 0 before the first window:\n%s", out)
 	}
 }
