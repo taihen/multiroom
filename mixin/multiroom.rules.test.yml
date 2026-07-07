@@ -325,3 +325,19 @@ tests:
         exp_samples:
           - labels: 'multiroom:bitrate_bps:rate1m{name="ch1",channel="Up"}'
             value: 133333.3333333333
+
+  # ---- Recording rule: TS loss ratio from the lost-packet estimate ----
+  # 15 lost / 15000 delivered per 15s sample -> 1/s over 1000/s = 0.001 (0.1%).
+  - name: ts loss ratio recording rule
+    interval: 15s
+    input_series:
+      - series: 'multiroom_ts_continuity_lost_packets_estimate_total{name="ch1",channel="Up"}'
+        values: '0+15x40'
+      - series: 'multiroom_ts_packets_total{name="ch1",channel="Up"}'
+        values: '0+15000x40'
+    promql_expr_test:
+      - expr: multiroom:ts_loss:ratio5m
+        eval_time: 5m
+        exp_samples:
+          - labels: 'multiroom:ts_loss:ratio5m{name="ch1",channel="Up"}'
+            value: 0.001
