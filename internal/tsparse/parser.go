@@ -280,6 +280,10 @@ func (p *Parser) checkContinuity(pid uint16, cc uint8, hasPayload bool, afc uint
 	default:
 		// real discontinuity
 		p.stats.ContinuityErrors.Add(1)
+		// Gap size is the lost-packet estimate: how many CC steps went missing
+		// (mod 16, so a burst >15 on one PID undercounts). ContinuityErrors
+		// counts events; this counts packets, which is what MLR needs.
+		p.stats.LostTSPacketsEst.Add(uint64((cc - expected) & 0x0f))
 		p.dupSeen[pid] = false
 		p.lastCC[pid] = cc
 	}

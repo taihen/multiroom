@@ -87,3 +87,45 @@ func TestContinuitySecondDuplicateIsError(t *testing.T) {
 		t.Errorf("ContinuityErrors = %d, want 1 (second consecutive duplicate)", got)
 	}
 }
+
+func TestContinuityLostPacketEstimate(t *testing.T) {
+	st := &Stats{}
+	p := NewParser(st)
+	feedPackets(p,
+		tsPacket(256, true, 0),
+		tsPacket(256, true, 1),
+		tsPacket(256, true, 5), // 2,3,4 lost
+	)
+	snap := st.Snapshot()
+	if snap.ContinuityErrors != 1 {
+		t.Errorf("ContinuityErrors = %d, want 1 (one gap event)", snap.ContinuityErrors)
+	}
+	if snap.LostTSPacketsEst != 3 {
+		t.Errorf("LostTSPacketsEst = %d, want 3 (packets 2,3,4)", snap.LostTSPacketsEst)
+	}
+}
+
+func TestContinuityLostPacketEstimateWraps(t *testing.T) {
+	st := &Stats{}
+	p := NewParser(st)
+	feedPackets(p,
+		tsPacket(256, true, 14),
+		tsPacket(256, true, 2), // expected 15; 15,0,1 lost across the mod-16 wrap
+	)
+	if got := st.Snapshot().LostTSPacketsEst; got != 3 {
+		t.Errorf("LostTSPacketsEst = %d, want 3 (wrap-safe gap)", got)
+	}
+}
+
+func TestContinuityDuplicateAddsNoLostEstimate(t *testing.T) {
+	st := &Stats{}
+	p := NewParser(st)
+	feedPackets(p,
+		tsPacket(256, true, 4),
+		tsPacket(256, true, 4),
+		tsPacket(256, true, 4), // 2nd duplicate: an error, but nothing was lost
+	)
+	if got := st.Snapshot().LostTSPacketsEst; got != 0 {
+		t.Errorf("LostTSPacketsEst = %d, want 0 (duplicates are not loss)", got)
+	}
+}
