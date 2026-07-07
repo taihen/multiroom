@@ -40,6 +40,7 @@ type Collector struct {
 	syncLoss     *prometheus.Desc
 	undetected   *prometheus.Desc
 	ccErr        *prometheus.Desc
+	lostEst      *prometheus.Desc
 	teiErr       *prometheus.Desc
 	nullPkts     *prometheus.Desc
 	discont      *prometheus.Desc
@@ -58,6 +59,8 @@ type Collector struct {
 	rtpJitter    *prometheus.Desc
 	arrJitter    *prometheus.Desc
 	pcrJitter    *prometheus.Desc
+	mdiDF        *prometheus.Desc
+	mdiMLR       *prometheus.Desc
 	transport    *prometheus.Desc
 }
 
@@ -82,6 +85,7 @@ func New(src Source, staleTimeout time.Duration, nowFn func() time.Time) *Collec
 		syncLoss:     desc("ts_sync_loss_total", "TS sync-byte alignment losses within a recognized datagram."),
 		undetected:   desc("undetected_datagrams_total", "Datagrams whose framing was neither UDP/TS nor RTP/TS; 0 means every datagram's transport was recognized."),
 		ccErr:        desc("ts_continuity_errors_total", "TS continuity-counter errors (all PIDs)."),
+		lostEst:      desc("ts_continuity_lost_packets_estimate_total", "Estimated TS packets lost, from continuity-counter gap sizes; ts_continuity_errors_total counts gap events, this counts packets (bursts >15 per PID undercount, mod-16)."),
 		teiErr:       desc("ts_transport_errors_total", "TS packets with transport_error_indicator set; an upstream demod flagged uncorrectable errors (TR 101 290 P1)."),
 		nullPkts:     desc("ts_null_packets_total", "Null-PID (0x1FFF) stuffing packets; a rising ratio to ts_packets_total signals an encoder bitrate drop."),
 		discont:      desc("ts_discontinuities_total", "Adaptation-field discontinuity_indicator occurrences (encoder splice/restart, PCR reset)."),
@@ -100,6 +104,8 @@ func New(src Source, staleTimeout time.Duration, nowFn func() time.Time) *Collec
 		rtpJitter:    desc("rtp_jitter_seconds", "RFC 3550 media-clock interarrival jitter, seconds (RTP only)."),
 		arrJitter:    desc("arrival_jitter_seconds", "EWMA inter-arrival jitter from kernel receive timestamps, seconds (all transports, incl. plain UDP)."),
 		pcrJitter:    desc("pcr_jitter_seconds", "EWMA drift between the PCR (27MHz encoder clock) and kernel arrival times, seconds (TR 101 290 P2)."),
+		mdiDF:        desc("mdi_df_seconds", "MDI Delay Factor (RFC 4445) over the last ~1s window: virtual-buffer swing at the window's own media rate. Multiply by 1e3 to compare with provider DF milliseconds."),
+		mdiMLR:       desc("mdi_mlr_packets_per_second", "MDI Media Loss Rate (RFC 4445) over the last ~1s window: CC-derived lost TS packets per second."),
 		transport:    desc("transport_info", "Detected transport (value always 1).", "type"),
 	}
 }
@@ -138,6 +144,7 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 		ct(c.syncLoss, snap.SyncLoss)
 		ct(c.undetected, snap.UndetectedDatagrams)
 		ct(c.ccErr, snap.ContinuityErrors)
+		ct(c.lostEst, snap.LostTSPacketsEst)
 		ct(c.teiErr, snap.TransportErrors)
 		ct(c.nullPkts, snap.NullPackets)
 		ct(c.discont, snap.Discontinuities)
@@ -168,6 +175,12 @@ func (c *Collector) Collect(ch chan<- prometheus.Metric) {
 		ct(c.rxDrops, snap.KernelRxDrops)
 		ct(c.joinErr, snap.JoinErrors)
 		ct(c.rejoins, snap.Rejoins)
+		// MDI gauges exist only once a window has closed: DF=0/MLR=0 on a
+		// never-measured stream would read as perfect rather than unknown.
+		if snap.MDISeen {
+			g(c.mdiDF, float64(snap.MDIDFNanos)/1e9)
+			g(c.mdiMLR, float64(snap.MDIMLRMilli)/1e3)
+		}
 		scr := 0.0
 		if snap.Scrambled {
 			scr = 1

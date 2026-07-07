@@ -65,6 +65,12 @@ type Parser struct {
 	// then validated and parsed. Without this a multi-packet PMT is never seen and
 	// its freshness ages forever.
 	psi map[uint16]*psiSection
+
+	// MDI (RFC 4445) window state; see mdi.go. mdiLostTS accumulates the same
+	// CC-gap packet estimate as Stats.LostTSPacketsEst, scoped to the window.
+	mdiStart    time.Time
+	mdiArrivals []mdiArrival
+	mdiLostTS   uint64
 }
 
 // psiSection accumulates one PSI section's bytes (from table_id) across the TS
@@ -96,6 +102,11 @@ func (p *Parser) ResetLink() {
 	p.pcrInit = false
 	p.pcrJitter = 0
 	clear(p.psi) // drop any half-assembled section across the reconnect
+	// Drop the in-flight MDI window: its arrivals would span the outage and
+	// poison the next DF. The published gauges keep the last closed window.
+	p.mdiStart = time.Time{}
+	p.mdiArrivals = p.mdiArrivals[:0]
+	p.mdiLostTS = 0
 }
 
 // NewParser returns a parser writing into st.
@@ -132,6 +143,12 @@ func (p *Parser) Feed(now time.Time, dg []byte) {
 	if tr == TransportRTP {
 		p.feedRTP(now, hdr)
 	}
+	// MDI media bytes: complete TS packets only. Drops the RTP header and any
+	// partial trailing bytes (which walkTS flags as sync loss anyway). Blocks
+	// past a mid-datagram sync loss stay counted even though walkTS skips them:
+	// those bytes did arrive, and one corrupt window's rate being marginally
+	// optimistic beats undercounting delivered media.
+	p.feedMDI(now, (len(dg)-off)/TSPacketSize*TSPacketSize)
 	p.walkTS(now, dg[off:])
 }
 
@@ -280,6 +297,12 @@ func (p *Parser) checkContinuity(pid uint16, cc uint8, hasPayload bool, afc uint
 	default:
 		// real discontinuity
 		p.stats.ContinuityErrors.Add(1)
+		// Gap size is the lost-packet estimate: how many CC steps went missing
+		// (mod 16, so a burst >15 on one PID undercounts). ContinuityErrors
+		// counts events; this counts packets, which is what MLR needs.
+		lost := uint64((cc - expected) & 0x0f)
+		p.stats.LostTSPacketsEst.Add(lost)
+		p.mdiLostTS += lost
 		p.dupSeen[pid] = false
 		p.lastCC[pid] = cc
 	}

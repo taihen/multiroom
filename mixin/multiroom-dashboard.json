@@ -420,6 +420,44 @@
           "refId": "A"
         }
       ]
+    },
+    {
+      "title": "MDI Delay Factor (RFC 4445)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 44 },
+      "description": "Virtual-buffer swing over the last ~1s window at the window's own media rate — the buffering a receiver needs to absorb burstiness. Compare directly with provider probe DF graphs (they show milliseconds). No series until the stream's first window closes; freezes during silence; spikes to ~1s on very sparse streams are real, not a bug.",
+      "fieldConfig": { "defaults": { "unit": "s", "custom": { "fillOpacity": 10 } } },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "multiroom_mdi_df_seconds{name=~\"$name\", instance=~\"$instance\"}",
+          "legendFormat": "{{channel}} · {{instance}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "title": "MDI Media Loss Rate (RFC 4445)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "${datasource}" },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 44 },
+      "description": "Lost TS packets per second from continuity-counter gap sizes (RFC 4445 MLR, ~1s windows) — the number provider MDI graphs call MLR. The 5m rate of the lost-packet estimate counter is the smoothed view of the same signal. Bursts >15 lost packets on one PID undercount (mod-16).",
+      "fieldConfig": { "defaults": { "unit": "pps", "custom": { "fillOpacity": 10 } } },
+      "targets": [
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "multiroom_mdi_mlr_packets_per_second{name=~\"$name\", instance=~\"$instance\"}",
+          "legendFormat": "{{channel}} MLR · {{instance}}",
+          "refId": "A"
+        },
+        {
+          "datasource": { "type": "prometheus", "uid": "${datasource}" },
+          "expr": "rate(multiroom_ts_continuity_lost_packets_estimate_total{name=~\"$name\", instance=~\"$instance\"}[5m])",
+          "legendFormat": "{{channel}} lost est 5m · {{instance}}",
+          "refId": "B"
+        }
+      ]
     }
   ]
 }

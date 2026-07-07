@@ -93,6 +93,7 @@ you'll see no data.
 | **Is a video/audio track silent? (black/silent screen)** | per-component PID liveness, even while the tables stay fresh |
 | **Is the timing stable?** | PCR clock jitter, arrival jitter (all transports), plus RTP loss/reorder/jitter |
 | **Has the encoder dropped bitrate?** | null-packet ratio |
+| **Does it match the provider's loss graphs?** | MDI (RFC 4445) Delay Factor and Media Loss Rate, per 1s window |
 | **Is the probe itself keeping up?** | dropped packets in the receive buffer, failed channel join attempts |
 
 The health checks follow [ETSI TR 101 290](https://www.etsi.org/standards)
@@ -136,6 +137,9 @@ friendly `channel_label`).
 | `multiroom_arrival_jitter_seconds` | gauge | Inter-arrival jitter from kernel receive timestamps (all transports, incl. UDP) |
 | `multiroom_pcr_jitter_seconds` | gauge | Drift between the PCR (27MHz encoder clock) and arrival (TR 101 290 P2); 0 if no PCR |
 | `multiroom_pcr_errors_total` | counter | PCR_repetition errors: successive PCRs more than 100ms apart (TR 101 290 P2) |
+| `multiroom_mdi_df_seconds` | gauge | MDI Delay Factor (RFC 4445) over the last ~1s window; ×1000 gives the DF milliseconds provider probes graph |
+| `multiroom_mdi_mlr_packets_per_second` | gauge | MDI Media Loss Rate (RFC 4445): lost TS packets/s over the last ~1s window, derived from CC gap sizes |
+| `multiroom_ts_continuity_lost_packets_estimate_total` | counter | Estimated TS packets lost (CC gap sizes); `ts_continuity_errors_total` counts gap events, this counts packets |
 | `multiroom_kernel_rx_drops_total` | counter | Packets the OS dropped because the buffer was full |
 | `multiroom_stream_join_errors_total` | counter | Failed attempts to join a channel |
 | `multiroom_stream_rejoins_total` | counter | Re-joins forced after `rejoin_after` of silence |
@@ -231,6 +235,15 @@ Tagged releases build the `.deb` package via goreleaser.
   `rtp_reorder_total` only works on RTP streams. On a single customer line
   (one network path) reordering is basically zero anyway, so this rarely
   matters in practice.
+- **MDI numbers are per ~1s windows and freeze during silence.** DF and MLR
+  describe the last completed window; a silent stream keeps its final values
+  (staleness is `multiroom_stream_up`'s job), and a window interrupted by more
+  than 2s of silence is discarded rather than published. MLR is derived from
+  continuity-counter gaps, so a burst of more than 15 lost packets on one PID
+  undercounts (the counter is mod-16). On a very sparse stream (roughly one
+  datagram per second) DF legitimately approaches the window length — a
+  one-datagram-per-second stream really does need ~1s of receiver buffer — so
+  expect DF spikes on trickling streams, not a probe bug.
 - **Editing a channel restarts just that channel.** Adding or removing channels
   reloads cleanly. Changing an existing channel's `group`, `port`, or
   `source_ip` restarts only that one reader and its counters reset to zero.

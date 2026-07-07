@@ -87,3 +87,64 @@ func TestContinuitySecondDuplicateIsError(t *testing.T) {
 		t.Errorf("ContinuityErrors = %d, want 1 (second consecutive duplicate)", got)
 	}
 }
+
+func TestContinuityLostPacketEstimate(t *testing.T) {
+	st := &Stats{}
+	p := NewParser(st)
+	feedPackets(p,
+		tsPacket(256, true, 0),
+		tsPacket(256, true, 1),
+		tsPacket(256, true, 5), // 2,3,4 lost
+	)
+	snap := st.Snapshot()
+	if snap.ContinuityErrors != 1 {
+		t.Errorf("ContinuityErrors = %d, want 1 (one gap event)", snap.ContinuityErrors)
+	}
+	if snap.LostTSPacketsEst != 3 {
+		t.Errorf("LostTSPacketsEst = %d, want 3 (packets 2,3,4)", snap.LostTSPacketsEst)
+	}
+}
+
+func TestContinuityLostPacketEstimateWraps(t *testing.T) {
+	st := &Stats{}
+	p := NewParser(st)
+	feedPackets(p,
+		tsPacket(256, true, 14),
+		tsPacket(256, true, 2), // expected 15; 15,0,1 lost across the mod-16 wrap
+	)
+	if got := st.Snapshot().LostTSPacketsEst; got != 3 {
+		t.Errorf("LostTSPacketsEst = %d, want 3 (wrap-safe gap)", got)
+	}
+}
+
+// A no-payload packet must repeat the last CC (expected == last). If its CC
+// jumps anyway, the gap estimate degenerates to (cc - last) mod 16 — still the
+// count of payload packets whose CC steps were never seen.
+func TestContinuityNoPayloadJumpEstimatesLoss(t *testing.T) {
+	st := &Stats{}
+	p := NewParser(st)
+	feedPackets(p,
+		tsPacket(256, true, 4),
+		tsPacket(256, false, 7), // no payload: expected CC stays 4, got 7
+	)
+	snap := st.Snapshot()
+	if snap.ContinuityErrors != 1 {
+		t.Errorf("ContinuityErrors = %d, want 1", snap.ContinuityErrors)
+	}
+	if snap.LostTSPacketsEst != 3 {
+		t.Errorf("LostTSPacketsEst = %d, want 3 ((7-4) mod 16)", snap.LostTSPacketsEst)
+	}
+}
+
+func TestContinuityDuplicateAddsNoLostEstimate(t *testing.T) {
+	st := &Stats{}
+	p := NewParser(st)
+	feedPackets(p,
+		tsPacket(256, true, 4),
+		tsPacket(256, true, 4),
+		tsPacket(256, true, 4), // 2nd duplicate: an error, but nothing was lost
+	)
+	if got := st.Snapshot().LostTSPacketsEst; got != 0 {
+		t.Errorf("LostTSPacketsEst = %d, want 0 (duplicates are not loss)", got)
+	}
+}

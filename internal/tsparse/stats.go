@@ -39,6 +39,12 @@ type Stats struct {
 	KernelRxDrops atomic.Uint64
 	RTPLost       atomic.Uint64
 	RTPReorder    atomic.Uint64
+	// LostTSPacketsEst estimates TS packets lost, from continuity-counter gap
+	// sizes ((cc - expected) mod 16 per gap event). ContinuityErrors counts gap
+	// EVENTS; this counts missing PACKETS — the quantity MDI MLR and provider
+	// loss graphs measure. A burst of more than 15 lost packets on one PID
+	// undercounts (mod-16 wrap).
+	LostTSPacketsEst atomic.Uint64
 
 	scrambled          atomic.Bool
 	transport          atomic.Int32
@@ -46,6 +52,13 @@ type Stats struct {
 	rtpJitterNanos     atomic.Uint64 // RFC 3550 media-clock jitter (RTP only), ns
 	arrivalJitterNanos atomic.Uint64 // EWMA inter-arrival jitter, all transports, ns
 	pcrJitterNanos     atomic.Uint64 // EWMA PCR-clock vs arrival-clock drift (TR 101 290 P2), ns
+	// MDI (RFC 4445), published once per closed ~1s window by Parser.publishMDI.
+	// Gauges hold the LAST closed window and freeze during silence (staleness is
+	// stream_up's job). mdiSeen gates emission so a stream that has not yet
+	// closed a window emits no series rather than a fake-perfect DF=0/MLR=0.
+	mdiDFNanos  atomic.Uint64 // Delay Factor, nanoseconds
+	mdiMLRMilli atomic.Uint64 // Media Loss Rate, milli-packets per second
+	mdiSeen     atomic.Bool
 
 	// PSI freshness, exposed as raw timestamps. The exporter no longer derives
 	// PAT/PMT *timeouts* itself (that was a fixed-cadence background counter):
@@ -82,6 +95,14 @@ func (s *Stats) SetArrivalJitterNanos(v uint64) { s.arrivalJitterNanos.Store(v) 
 // SetPCRJitterNanos records the most recent PCR-vs-arrival jitter EWMA (ns).
 func (s *Stats) SetPCRJitterNanos(v uint64) { s.pcrJitterNanos.Store(v) }
 
+// SetMDI publishes one closed MDI window's Delay Factor (ns) and Media Loss
+// Rate (milli-packets/s) and marks MDI as measured so the collector emits it.
+func (s *Stats) SetMDI(dfNanos, mlrMilli uint64) {
+	s.mdiDFNanos.Store(dfNanos)
+	s.mdiMLRMilli.Store(mlrMilli)
+	s.mdiSeen.Store(true)
+}
+
 // SetPATLastSeen records when a CRC-valid PAT was last observed (Unix nanos).
 func (s *Stats) SetPATLastSeen(n int64) { s.patLastSeenUnixNano.Store(n) }
 
@@ -115,12 +136,16 @@ type Snapshot struct {
 	KernelRxDrops             uint64
 	RTPLost                   uint64
 	RTPReorder                uint64
+	LostTSPacketsEst          uint64
 	Scrambled                 bool
 	Transport                 Transport
 	LastPacketUnixNano        int64
 	RTPJitterNanos            uint64
 	ArrivalJitterNanos        uint64
 	PCRJitterNanos            uint64
+	MDIDFNanos                uint64
+	MDIMLRMilli               uint64
+	MDISeen                   bool
 	PATLastSeenUnixNano       int64
 	PMTLastSeenUnixNano       int64
 	ComponentLastSeenUnixNano int64
@@ -146,12 +171,16 @@ func (s *Stats) Snapshot() Snapshot {
 		KernelRxDrops:             s.KernelRxDrops.Load(),
 		RTPLost:                   s.RTPLost.Load(),
 		RTPReorder:                s.RTPReorder.Load(),
+		LostTSPacketsEst:          s.LostTSPacketsEst.Load(),
 		Scrambled:                 s.scrambled.Load(),
 		Transport:                 Transport(s.transport.Load()),
 		LastPacketUnixNano:        s.lastPacketUnixNano.Load(),
 		RTPJitterNanos:            s.rtpJitterNanos.Load(),
 		ArrivalJitterNanos:        s.arrivalJitterNanos.Load(),
 		PCRJitterNanos:            s.pcrJitterNanos.Load(),
+		MDIDFNanos:                s.mdiDFNanos.Load(),
+		MDIMLRMilli:               s.mdiMLRMilli.Load(),
+		MDISeen:                   s.mdiSeen.Load(),
 		PATLastSeenUnixNano:       s.patLastSeenUnixNano.Load(),
 		PMTLastSeenUnixNano:       s.pmtLastSeenUnixNano.Load(),
 		ComponentLastSeenUnixNano: s.componentLastSeenUnixNano.Load(),
