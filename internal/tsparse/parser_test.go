@@ -141,6 +141,9 @@ func TestFeedDiscontinuity(t *testing.T) {
 	if snap.ContinuityErrors != 0 {
 		t.Errorf("ContinuityErrors = %d, want 0 (signalled discontinuity suppresses the error)", snap.ContinuityErrors)
 	}
+	if snap.LostTSPacketsEst != 0 {
+		t.Errorf("LostTSPacketsEst = %d, want 0 (signalled discontinuities suppress the loss estimate too)", snap.LostTSPacketsEst)
+	}
 }
 
 // Inter-arrival jitter is produced for plain UDP (no media timestamps) once
