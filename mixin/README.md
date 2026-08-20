@@ -77,14 +77,14 @@ incorrectly. The rules exist to get them right once:
   `undetected_datagrams_total` counts datagrams whose transport is neither UDP/TS
   nor RTP/TS, so nothing in them is parsed; `ts_sync_loss_total` counts TS
   alignment lost *within* a datagram that framed correctly.
-  `MultiroomUndetectedFraming` alerts on the former while up — the probe is
-  receiving packets it cannot frame (wrong transport/payload type, or a non-TS
-  stream on the group) — so this is caught directly instead of being inferred
-  from a flat sync-loss counter.
+  `MultiroomUndetectedFraming` alerts on the former while up, meaning the probe
+  is receiving packets it cannot frame (wrong transport/payload type, or a
+  non-TS stream on the group). That way it is caught directly instead of being
+  inferred from a flat sync-loss counter.
 
 - **Source faults are separated from path faults.** `ts_transport_errors_total`
   counts packets whose transport_error_indicator an upstream demod set (TR 101
-  290 P1) — a degraded feed at or upstream of the source —while
+  290 P1), which means a degraded feed at or upstream of the source, while
   `ts_continuity_errors_total` is loss on the local multicast path.
   `MultiroomTransportErrors` and `MultiroomContinuityErrors` therefore page with
   different root causes. `ts_null_packets_total` (stuffing) and
@@ -96,10 +96,10 @@ incorrectly. The rules exist to get them right once:
   the program *tables* keep arriving; it does not prove the video/audio PIDs they
   advertise are still flowing. `ts_component_oldest_last_seen_timestamp_seconds`
   tracks the oldest advertised elementary stream, so `MultiroomComponentLoss`
-  fires when a PID goes silent while the tables stay fresh — the black/silent
-  fault the PSI metrics alone miss. `ts_components_tracked` flags a PID leaving
-  the PMT. It is `critical` (viewer-visible) where `MultiroomPSITimeout` is
-  `warning`.
+  fires when a PID goes silent while the tables stay fresh. That is the
+  black/silent fault the PSI metrics alone miss. `ts_components_tracked` flags
+  a PID leaving the PMT. It is `critical` (viewer-visible) where
+  `MultiroomPSITimeout` is `warning`.
 
 - **Arrival jitter covers every transport.** `rtp_jitter_seconds` needs RTP media
   timestamps, so plain UDP streams have no media-clock jitter.
@@ -109,7 +109,7 @@ incorrectly. The rules exist to get them right once:
 
 - **PCR timing is the precise stutter predictor.** `pcr_jitter_seconds` (TR 101
   290 P2) measures drift between the encoder's 27 MHz clock and kernel arrival,
-  removing the legitimate media-pacing component arrival jitter still contains —
+  removing the legitimate media-pacing component arrival jitter still contains,
   so its threshold (`MultiroomPCRJitterHigh`, 10ms) is much tighter.
   `pcr_errors_total` counts PCR_repetition violations (gaps over 100 ms). Both are
   0 when the stream carries no PCR, so neither false-fires on a PCR-less stream.

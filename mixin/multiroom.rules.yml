@@ -40,7 +40,7 @@ groups:
           / clamp_min(rate(multiroom_received_datagrams_total[5m]), 1)
 
       # TS packet-loss ratio: estimated lost packets (CC gap sizes) over TS
-      # packets delivered — works on plain UDP too, unlike the RTP ratio. This
+      # packets delivered. Works on plain UDP too, unlike the RTP ratio. This
       # is the % figure provider MDI/MLR graphs boil down to, so it is the
       # number to hold up against theirs in a loss dispute.
       - record: multiroom:ts_loss:ratio5m
@@ -61,7 +61,7 @@ groups:
         annotations:
           summary: 'Stream {{ $labels.channel }} ({{ $labels.name }}) is down'
           description: >-
-            No datagrams within stale_timeout and no forced rejoin in 5m —
+            No datagrams within stale_timeout and no forced rejoin in 5m, so
             the source or the multicast path is dead.
 
       # Flapping IGMP membership: rejoins keep climbing as the switch-side
@@ -74,8 +74,8 @@ groups:
         annotations:
           summary: 'Stream {{ $labels.channel }} flapping ({{ $value | printf "%.0f" }} rejoins/15m)'
           description: >-
-            Repeated forced multicast rejoins — switch-side IGMP membership is
-            being lost. Check the IGMP querier and snooping on the path.
+            Repeated forced multicast rejoins, so switch-side IGMP membership
+            is being lost. Check the IGMP querier and snooping on the path.
 
       # Socket/dial failures (e.g. SSM unsupported, interface down). Distinct
       # from rejoins: the join itself is failing, not just recovering silence.
@@ -87,7 +87,7 @@ groups:
         annotations:
           summary: 'Stream {{ $labels.channel }} failing to join'
           description: >-
-            Multicast join/socket errors — check source_ip (SSM), the capture
+            Multicast join/socket errors. Check source_ip (SSM), the capture
             interface, and rp_filter on the probe.
 
       # Probe-induced loss. Surface this BEFORE blaming the network: it means
@@ -104,7 +104,7 @@ groups:
           summary: 'Probe dropping datagrams on {{ $labels.channel }}'
           description: >-
             Kernel receive-buffer overflow ({{ $value | printf "%.1f" }}/s). This
-            is local to the probe, not the network — raise net.core.rmem_max.
+            is local to the probe, not the network, so raise net.core.rmem_max.
 
       # Genuine transport impairment, only while the stream is actually up.
       - alert: MultiroomContinuityErrors
@@ -120,13 +120,13 @@ groups:
         annotations:
           summary: 'TS continuity errors on {{ $labels.channel }} ({{ $value | printf "%.2f" }}/s)'
           description: >-
-            Continuity-counter errors while up — packet loss or corruption on
-            the path. Cross-check multiroom:rx_drops:rate5m to rule out the probe.
+            Continuity-counter errors while up, which means packet loss or
+            corruption on the path. Cross-check multiroom:rx_drops:rate5m to rule out the probe.
 
       # Upstream feed degraded: TS packets arriving with the transport error
       # indicator set, which an upstream demod/IRD flags on uncorrectable errors
       # before the probe sees them. Distinct from continuity errors (loss on the
-      # local path) — this points at the source or the network upstream of the
+      # local path): this points at the source or the network upstream of the
       # probe, so it pages with a different root cause. Gated on stream_up.
       - alert: MultiroomTransportErrors
         expr: |
@@ -138,7 +138,7 @@ groups:
         annotations:
           summary: 'Upstream transport errors on {{ $labels.channel }} ({{ $value | printf "%.2f" }}/s)'
           description: >-
-            TS packets carry transport_error_indicator — an upstream demod
+            TS packets carry transport_error_indicator, so an upstream demod
             flagged uncorrectable errors. The fault is at or upstream of the
             source, not on the local multicast path.
 
@@ -155,14 +155,15 @@ groups:
         annotations:
           summary: 'Arrival jitter > 50ms on {{ $labels.channel }} ({{ $value | printf "%.3f" }}s)'
           description: >-
-            High inter-arrival jitter from kernel timestamps — bursty delivery or
-            source stalls. Sustained jitter stresses STB buffering and can precede
+            High inter-arrival jitter from kernel timestamps, meaning bursty
+            delivery or source stalls. Sustained jitter stresses STB buffering and can precede
             visible stutter even while packet loss stays zero.
 
       # Datagrams arriving but their framing is neither UDP/TS nor RTP/TS, so
       # nothing is parsed. Distinct from continuity errors (which need framing to
-      # have worked first): this means the transport itself is unrecognized — an
-      # RTP payload type/header the probe cannot parse, or a non-TS stream on the
+      # have worked first): this means the transport itself is unrecognized,
+      # either an RTP payload type/header the probe cannot parse or a non-TS
+      # stream on the
       # group. Gated on stream_up so a full outage pages as Down, not this.
       - alert: MultiroomUndetectedFraming
         expr: |
@@ -175,7 +176,7 @@ groups:
           summary: 'Unrecognized framing on {{ $labels.channel }} ({{ $value | printf "%.2f" }}/s)'
           description: >-
             Datagrams are arriving but are neither UDP/TS nor RTP/TS, so none are
-            parsed — check the source transport and payload type for this group.
+            parsed. Check the source transport and payload type for this group.
 
       # PSI not refreshing while up: PAT or PMT last seen more than 2s ago on a
       # live stream, not a full outage. The threshold lives here (not the binary)
@@ -193,11 +194,11 @@ groups:
         annotations:
           summary: 'PAT/PMT not refreshing on {{ $labels.channel }}'
           description: >-
-            PSI section timeouts while up — program tables are stale or corrupt.
+            PSI section timeouts while up, so program tables are stale or corrupt.
             Cross-check multiroom_ts_crc_errors_total for section corruption.
 
       # Component (elementary stream) stopped while the program tables stay fresh:
-      # an advertised video/audio PID has gone silent — the black/silent-screen
+      # an advertised video/audio PID has gone silent, the black/silent-screen
       # case that PAT/PMT freshness alone cannot catch (TR 101 290 P1 PID_error).
       # Gated on stream_up so a full outage pages as Down. The series only exists
       # once a PMT has advertised components, so it self-selects parsed streams.
@@ -211,8 +212,8 @@ groups:
         annotations:
           summary: 'Component PID silent on {{ $labels.channel }}'
           description: >-
-            An advertised elementary stream stopped while PAT/PMT stay fresh —
-            likely a black or silent picture. Check the encoder/groomer for the
+            An advertised elementary stream stopped while PAT/PMT stay fresh,
+            so likely a black or silent picture. Check the encoder/groomer for the
             affected program.
 
       # RTP jitter. Series exists only for RTP transport; the comparison itself
@@ -258,11 +259,11 @@ groups:
         annotations:
           summary: 'PCR repetition errors on {{ $labels.channel }} ({{ $value | printf "%.2f" }}/s)'
           description: >-
-            PCRs arriving more than 100ms apart — the decoder cannot recover the
-            clock reliably. Check the encoder/mux PCR insertion and the path for
+            PCRs arriving more than 100ms apart, so the decoder cannot recover
+            the clock reliably. Check the encoder/mux PCR insertion and the path for
             bursting.
 
-      # The exporter is up but reports zero configured streams — almost always a
+      # The exporter is up but reports zero configured streams, almost always a
       # broken or empty config after a reload.
       - alert: MultiroomNoStreamsConfigured
         expr: multiroom_config_streams == 0
@@ -272,6 +273,6 @@ groups:
         annotations:
           summary: 'multiroom has no streams configured'
           description: >-
-            multiroom_config_streams is 0 — the config is empty or the last
+            multiroom_config_streams is 0: the config is empty or the last
             reload failed validation (the probe keeps the previous config on a
             bad reload, so this means it started empty).

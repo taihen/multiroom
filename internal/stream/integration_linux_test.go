@@ -2,8 +2,8 @@
 
 // Package stream's only end-to-end coverage of the OS capture path. Every other
 // test drives pump through a fake packetSource (reader_loop_test.go), so the
-// real dial/JoinGroup/recvmmsg/cmsg chain — the code that decides whether the
-// probe sees any traffic at all — is otherwise untested. These tests open a real
+// real dial/JoinGroup/recvmmsg/cmsg chain (the code that decides whether the
+// probe sees any traffic at all) is otherwise untested. These tests open a real
 // multicast socket on the loopback interface, send real UDP/RTP TS datagrams,
 // and assert the resulting metrics through the real Collector.
 //

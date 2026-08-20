@@ -11,7 +11,7 @@ import "time"
 //
 // Windows are ~1s and close lazily: the first datagram arriving past the
 // window end publishes it and starts the next. The reader's pump deliberately
-// emits no time-based metrics, and MDI follows the same rule — during silence
+// emits no time-based metrics, and MDI follows the same rule: during silence
 // the gauges freeze at the last window (staleness is stream_up's job), and a
 // window stretched past mdiMaxInterval is discarded because a DF/MLR computed
 // over a mostly-silent span is a meaningless spike.
@@ -32,7 +32,7 @@ type mdiArrival struct {
 // feedMDI records one recognized datagram into the current MDI window, first
 // closing and publishing the previous window if now has passed its end. Feed
 // calls this BEFORE walkTS, so the closing datagram's arrival and the CC gaps
-// it reveals both land in the new window — no cross-window smearing.
+// it reveals both land in the new window, with no cross-window smearing.
 func (p *Parser) feedMDI(now time.Time, mediaBytes int) {
 	switch {
 	case p.mdiStart.IsZero():
@@ -80,7 +80,7 @@ func (p *Parser) publishMDI(elapsed time.Duration) {
 
 // computeDF simulates the RFC 4445 virtual buffer: between arrivals it drains
 // at rate bytes/s, at each arrival it fills by that datagram's media bytes.
-// DF is the buffer's max-min swing divided by the rate — the seconds of
+// DF is the buffer's max-min swing divided by the rate, the seconds of
 // buffering a receiver needs to absorb the stream's burstiness. The buffer may
 // go negative (it is virtual); only the swing matters, so no clamping.
 func computeDF(arrivals []mdiArrival, rate float64) float64 {

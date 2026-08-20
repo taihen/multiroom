@@ -1,25 +1,24 @@
 # Multiroom - Multicast Stream Analyzer
 
-**Is the TV signal actually reaching the customer?** multiroom is a small probe
-that answers that question and reports it to Prometheus.
+multiroom is a small probe that checks whether the TV signal is really reaching
+the customer, and reports what it finds to Prometheus.
 
 You plug a Raspberry Pi 4 into the same network port a TV set-top box would use,
 point multiroom at the IPTV channels you want to watch, and it tells you, per
-channel, whether the stream is flowing and whether it's healthy. Think of it as
-a permanent, automated stand-in for "let's send a technician to plug in a box
-and see if the picture is fine."
+channel, whether the stream is flowing and whether it's healthy. It's a
+permanent, automated stand-in for "let's send a technician to plug in a box and
+see if the picture is fine."
 
 It watches the stream at the packet level only. It does **not** decode the
 picture or sound, so it can't judge picture quality (blockiness, or a frozen
-frame that's still being transmitted). It can, though, catch the things that
-take a channel off air — missing packets, signal dropouts, scrambling, encoder
+frame that's still being transmitted). What it does catch are the things that
+take a channel off air: missing packets, signal dropouts, scrambling, encoder
 clock instability, and a video or audio track falling silent while the channel
-still nominally runs — and it's light enough to watch several channels at once
+still nominally runs. It's also light enough to watch several channels at once
 on a Pi without overheating.
 
-> **New to the terminology?** A quick glossary is at the [bottom of this
-> page](#glossary). Terms like multicast, SSM, and TS packet are explained
-> there.
+> There's a [glossary](#glossary) at the bottom of the page if terms like
+> multicast, SSM, or TS packet are new to you.
 
 ## Quick start
 
@@ -47,8 +46,8 @@ sudo systemctl enable --now multiroom
 curl -s localhost:9886/metrics | grep multiroom_stream_up
 ```
 
-A healthy channel shows `multiroom_stream_up 1`. That's it. Prometheus can now
-scrape `http://<pi>:9886/metrics`.
+A healthy channel shows `multiroom_stream_up 1`, and Prometheus can start
+scraping `http://<pi>:9886/metrics`.
 
 The package installs a locked-down systemd service that runs as its own
 unprivileged `multiroom` user, so you don't need to run anything as root.
@@ -84,17 +83,17 @@ you'll see no data.
 
 ## What it measures
 
-| Question it answers | How |
+| What you learn | Where it comes from |
 |---|---|
-| **Is the channel live right now?** | `multiroom_stream_up`, plus the time and byte count of the last data seen |
-| **Is the signal clean?** | sync loss, continuity errors, and scrambling counters |
-| **Is the fault upstream or local?** | transport errors (upstream demod flagged it) vs continuity errors / probe rx drops (local path) |
-| **Is the channel's structure intact?** | freshness of the PAT/PMT tables that describe what's in the stream |
-| **Is a video/audio track silent? (black/silent screen)** | per-component PID liveness, even while the tables stay fresh |
-| **Is the timing stable?** | PCR clock jitter, arrival jitter (all transports), plus RTP loss/reorder/jitter |
-| **Has the encoder dropped bitrate?** | null-packet ratio |
-| **Does it match the provider's loss graphs?** | MDI (RFC 4445) Delay Factor and Media Loss Rate, per 1s window |
-| **Is the probe itself keeping up?** | dropped packets in the receive buffer, failed channel join attempts |
+| Whether the channel is live right now | `multiroom_stream_up`, plus the time and byte count of the last data seen |
+| Whether the signal is clean | sync loss, continuity errors, and scrambling counters |
+| Whether a fault is upstream or local | transport errors (upstream demod flagged it) vs continuity errors / probe rx drops (local path) |
+| Whether the channel's structure is intact | freshness of the PAT/PMT tables that describe what's in the stream |
+| Whether a video or audio track has gone silent (black/silent screen) | per-component PID liveness, even while the tables stay fresh |
+| Whether the timing is stable | PCR clock jitter, arrival jitter (all transports), plus RTP loss/reorder/jitter |
+| Whether the encoder has dropped bitrate | null-packet ratio |
+| How it lines up with the provider's loss graphs | MDI (RFC 4445) Delay Factor and Media Loss Rate, per 1s window |
+| Whether the probe itself is keeping up | dropped packets in the receive buffer, failed channel join attempts |
 
 The health checks follow [ETSI TR 101 290](https://www.etsi.org/standards)
 Priority-1 (and the key Priority-2 PCR timing checks), the broadcast industry's
@@ -241,9 +240,9 @@ Tagged releases build the `.deb` package via goreleaser.
   than 2s of silence is discarded rather than published. MLR is derived from
   continuity-counter gaps, so a burst of more than 15 lost packets on one PID
   undercounts (the counter is mod-16). On a very sparse stream (roughly one
-  datagram per second) DF legitimately approaches the window length — a
-  one-datagram-per-second stream really does need ~1s of receiver buffer — so
-  expect DF spikes on trickling streams, not a probe bug.
+  datagram per second) DF legitimately approaches the window length, because a
+  stream that trickles like that really does need ~1s of receiver buffer. So
+  expect DF spikes there; it isn't a probe bug.
 - **Editing a channel restarts just that channel.** Adding or removing channels
   reloads cleanly. Changing an existing channel's `group`, `port`, or
   `source_ip` restarts only that one reader and its counters reset to zero.
@@ -282,8 +281,8 @@ Tagged releases build the `.deb` package via goreleaser.
 - **PCR (Program Clock Reference)**: a 27 MHz timestamp the encoder embeds so
   the receiver can lock its clock. Comparing it against arrival time reveals
   timing drift (jitter) that predicts stutter before packets are actually lost.
-- **Component / elementary stream**: one track inside a channel — the video, an
-  audio language, subtitles — each on its own PID. A component going silent
+- **Component / elementary stream**: one track inside a channel (the video, an
+  audio language, subtitles), each on its own PID. A component going silent
   while the tables stay fresh is the packet-level signature of a black or silent
   screen.
 

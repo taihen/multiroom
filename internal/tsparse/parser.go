@@ -5,7 +5,7 @@ import "time"
 const nullPID = 0x1FFF
 
 // Parser holds per-stream parse state. The owning reader drives Feed inline on
-// one goroutine — it is the sole writer of every field here — so the Parser
+// one goroutine (it is the sole writer of every field here), so the Parser
 // needs no internal locking. The collector reads concurrently, but only through
 // the atomic Stats fields Feed publishes into (counters, transport, and the
 // PSI-freshness timestamps), never these maps directly. The per-packet hot path
@@ -378,7 +378,7 @@ func (p *Parser) assemblePSI(now time.Time, pid uint16, pkt []byte) {
 //
 // Freshness is published as raw timestamps (pat/pmt_last_seen_timestamp_seconds);
 // staleness is decided by PromQL, not the binary. Each section is CRC_32-checked
-// before its contents are trusted — corrupt tables are expected on an impaired
+// before its contents are trusted. Corrupt tables are expected on an impaired
 // stream, so a failed CRC increments ts_crc_errors_total and the section is
 // dropped. The PMT-PID set is rebuilt from each valid PAT, pruning a dropped
 // program's PMT and its components.
@@ -447,7 +447,7 @@ func (p *Parser) dropComponentsOf(pmtPID uint16) {
 // version, +6/+7 section numbers, +8..+9 PCR_PID, +10..+11 program_info_length,
 // then program-info descriptors, then the ES loop of {stream_type(1),
 // elementary_PID(13), ES_info_length(12), descriptors} up to the 4-byte CRC. Only
-// video/audio PIDs are tracked — these are what go silent on a black-screen fault.
+// video/audio PIDs are tracked: these are what go silent on a black-screen fault.
 func (p *Parser) parsePMTComponents(now time.Time, pmtPID uint16, section []byte) {
 	if len(section) < 12 {
 		return
@@ -497,7 +497,7 @@ func (p *Parser) parsePMTComponents(now time.Time, pmtPID uint16, section []byte
 }
 
 // isContinuousStreamType reports whether a PMT stream_type denotes a video or
-// audio elementary stream — the components that flow continuously and whose
+// audio elementary stream, the components that flow continuously and whose
 // silence means a black or silent picture. Subtitle/teletext/data and the
 // ambiguous PES-private type 0x06 (DVB subtitles, teletext, sometimes AC-3) are
 // excluded because they can idle legitimately; a 0x06 AC-3-only channel is not
@@ -529,7 +529,7 @@ func (p *Parser) publishComponents() {
 const (
 	pcrClockHz      = 27_000_000 // PCR is a 27 MHz clock (90 kHz base x 300 + 9-bit extension)
 	pcrMaxRepetSec  = 0.1        // TR 101 290 P2: PCRs must repeat at least every 100 ms
-	pcrMaxNormalSec = 1.0        // a PCR delta beyond this is a reset, not jitter — re-baseline
+	pcrMaxNormalSec = 1.0        // a PCR delta beyond this is a reset, not jitter, so re-baseline
 )
 
 // maybeFeedPCR extracts the Program Clock Reference from a packet on the PCR_PID

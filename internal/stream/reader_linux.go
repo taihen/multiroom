@@ -80,12 +80,12 @@ func (r *Reader) dial(ctx context.Context) (packetSource, error) {
 	lc := net.ListenConfig{Control: func(_, _ string, c syscall.RawConn) error {
 		return c.Control(func(fd uintptr) {
 			// SO_REUSEADDR (NOT SO_REUSEPORT) lets several streams share a UDP port
-			// — the IPTV norm — and lets two readers watch the same group+port (an
+			// (the IPTV norm) and lets two readers watch the same group+port (an
 			// ASM and an SSM view). SO_REUSEPORT must NOT be used here: it hashes
 			// each datagram to ONE socket in the same-port group by 4-tuple,
 			// independent of multicast membership, so a channel's flow lands on a
 			// socket that joined a different group and (with IP_MULTICAST_ALL=0) is
-			// dropped — starving that reader and flapping as rejoin churn reshuffles
+			// dropped, starving that reader and flapping as rejoin churn reshuffles
 			// the hash. SO_REUSEADDR has no such load-balancing: every joined socket
 			// receives its group's datagrams.
 			_ = unix.SetsockoptInt(int(fd), unix.SOL_SOCKET, unix.SO_REUSEADDR, 1)
