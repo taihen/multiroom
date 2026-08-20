@@ -118,7 +118,7 @@ func TestContinuityLostPacketEstimateWraps(t *testing.T) {
 }
 
 // A no-payload packet must repeat the last CC (expected == last). If its CC
-// jumps anyway, the gap estimate degenerates to (cc - last) mod 16 — still the
+// jumps anyway, the gap estimate degenerates to (cc - last) mod 16, still the
 // count of payload packets whose CC steps were never seen.
 func TestContinuityNoPayloadJumpEstimatesLoss(t *testing.T) {
 	st := &Stats{}

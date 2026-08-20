@@ -116,7 +116,7 @@ func (r *Reader) pump(ctx context.Context, src packetSource) error {
 			if ne, ok := err.(net.Error); ok && ne.Timeout() {
 				// Brief silence is fine; scrape-time staleness already reflects
 				// it via the last-packet timestamp. But a prolonged gap usually
-				// means the switch-side IGMP membership was dropped — re-dial to
+				// means the switch-side IGMP membership was dropped, so re-dial to
 				// re-issue the join.
 				if r.rejoinAfter > 0 && time.Since(lastProgress) > r.rejoinAfter {
 					return errSilentRejoin

@@ -214,7 +214,7 @@ func TestParseOOBTimestamp(t *testing.T) {
 
 // TestPumpUsesKernelTimestamp verifies pump stamps Feed with the per-datagram
 // kernel receive time (SCM_TIMESTAMPNS), not a Go-side batch clock, so that the
-// last-packet time — and the jitter spacing built from it — reflects true
+// last-packet time (and the jitter spacing built from it) reflects true
 // arrival. Observed via LastPacketUnixNano.
 func TestPumpUsesKernelTimestamp(t *testing.T) {
 	r := testReader()

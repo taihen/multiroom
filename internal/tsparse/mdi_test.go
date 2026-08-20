@@ -150,8 +150,8 @@ func TestMDIResetLinkClearsWindow(t *testing.T) {
 	p.ResetLink()
 	// Sub-2s reconnect: this is the case where ResetLink's clearing matters.
 	// Without it, this datagram would land in the stale pre-reset window
-	// (started at base) and CLOSE it — elapsed 1.2s is within mdiMaxInterval,
-	// so the sparse-window discard path does NOT catch it — publishing a DF
+	// (started at base) and CLOSE it: elapsed 1.2s is within mdiMaxInterval,
+	// so the sparse-window discard path does NOT catch it, publishing a DF
 	// poisoned by the outage gap. With the clearing, this feed merely seeds a
 	// fresh window and publishes nothing.
 	p.Feed(base.Add(1200*time.Millisecond), udpDatagram(tsPacket(256, true, 0)))

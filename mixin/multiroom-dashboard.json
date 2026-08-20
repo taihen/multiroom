@@ -75,7 +75,7 @@
   "time": { "from": "now-6h", "to": "now" },
   "timepicker": {},
   "timezone": "",
-  "title": "multiroom — IPTV stream health",
+  "title": "multiroom: IPTV stream health",
   "uid": "multiroom-health",
   "panels": [
     {
@@ -181,7 +181,7 @@
       "type": "timeseries",
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
-      "description": "Three timing signals. PCR jitter (TR 101 290 P2) is the drift between the encoder's 27MHz clock and arrival — the most precise stutter predictor, present whenever the stream carries PCR. RTP media-clock jitter (RFC 3550) exists only for RTP. Arrival jitter (kernel timestamps) exists for every transport, so plain UDP/TS still gets a timing signal. Rising jitter flags bursty delivery or clock instability before it becomes loss.",
+      "description": "Three timing signals. PCR jitter (TR 101 290 P2) is the drift between the encoder's 27MHz clock and arrival, the most precise stutter predictor, present whenever the stream carries PCR. RTP media-clock jitter (RFC 3550) exists only for RTP. Arrival jitter (kernel timestamps) exists for every transport, so plain UDP/TS still gets a timing signal. Rising jitter flags bursty delivery or clock instability before it becomes loss.",
       "fieldConfig": {
         "defaults": {
           "unit": "s",
@@ -230,7 +230,7 @@
       "type": "timeseries",
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "gridPos": { "h": 8, "w": 8, "x": 8, "y": 12 },
-      "description": "Age of the last PAT, PMT and oldest elementary stream (PID_error). Component age rising while PAT/PMT age stays flat = a video/audio PID stopped though the tables are fine — i.e. black/silent screen the table-freshness metrics alone would miss.",
+      "description": "Age of the last PAT, PMT and oldest elementary stream (PID_error). Component age rising while PAT/PMT age stays flat = a video/audio PID stopped though the tables are fine, i.e. the black/silent screen that table-freshness metrics alone would miss.",
       "fieldConfig": { "defaults": { "unit": "s", "custom": { "fillOpacity": 10 } } },
       "targets": [
         {
@@ -264,8 +264,8 @@
       "type": "timeseries",
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "gridPos": { "h": 8, "w": 8, "x": 16, "y": 12 },
-      "description": "RTP streams only. Loss and reorder need RTP sequence numbers; plain UDP/TS channels (transport = udp) leave this empty — out-of-order packets there surface as TS continuity errors instead.",
-      "fieldConfig": { "defaults": { "unit": "pps", "noValue": "N/A — RTP streams only", "custom": { "fillOpacity": 10 } } },
+      "description": "RTP streams only. Loss and reorder need RTP sequence numbers; plain UDP/TS channels (transport = udp) leave this empty, and out-of-order packets there surface as TS continuity errors instead.",
+      "fieldConfig": { "defaults": { "unit": "pps", "noValue": "N/A (RTP streams only)", "custom": { "fillOpacity": 10 } } },
       "targets": [
         {
           "datasource": { "type": "prometheus", "uid": "${datasource}" },
@@ -338,7 +338,7 @@
       "type": "timeseries",
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 28 },
-      "description": "Two distinct framing faults. Sync loss = TS lost 188-byte alignment within a datagram whose transport WAS recognized. Undetected = the whole datagram was neither UDP/TS nor RTP/TS (unknown framing, e.g. an unexpected RTP payload type or header the probe cannot parse); none of it is parsed. Both flat at 0 means every datagram framed cleanly and stayed aligned — read this instead of inferring it from sync loss alone.",
+      "description": "Two distinct framing faults. Sync loss = TS lost 188-byte alignment within a datagram whose transport WAS recognized. Undetected = the whole datagram was neither UDP/TS nor RTP/TS (unknown framing, e.g. an unexpected RTP payload type or header the probe cannot parse); none of it is parsed. Both flat at 0 means every datagram framed cleanly and stayed aligned, so read this instead of inferring it from sync loss alone.",
       "fieldConfig": { "defaults": { "unit": "pps", "custom": { "fillOpacity": 10 } } },
       "targets": [
         {
@@ -360,7 +360,7 @@
       "type": "timeseries",
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 28 },
-      "description": "Transport errors = upstream demod flagged uncorrectable errors before the probe (TR 101 290 P1, transport_error_indicator) — a degraded SOURCE feed, distinct from local-path loss. Continuity errors = packet loss/corruption on the path. Discontinuities = signalled encoder splice/restart/PCR reset (informational, not necessarily a fault).",
+      "description": "Transport errors = upstream demod flagged uncorrectable errors before the probe (TR 101 290 P1, transport_error_indicator), which means a degraded SOURCE feed, distinct from local-path loss. Continuity errors = packet loss/corruption on the path. Discontinuities = signalled encoder splice/restart/PCR reset (informational, not necessarily a fault).",
       "fieldConfig": { "defaults": { "unit": "errps", "custom": { "fillOpacity": 10 } } },
       "targets": [
         {
@@ -394,7 +394,7 @@
       "type": "timeseries",
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 36 },
-      "description": "Fraction of TS packets that are null (0x1FFF) stuffing. A jump means the encoder shed real bitrate (a picture-quality drop) while still filling the mux — invisible to loss/CRC metrics. A sustained value near 1 means almost no program content is flowing.",
+      "description": "Fraction of TS packets that are null (0x1FFF) stuffing. A jump means the encoder shed real bitrate (a picture-quality drop) while still filling the mux, which is invisible to loss/CRC metrics. A sustained value near 1 means almost no program content is flowing.",
       "fieldConfig": { "defaults": { "unit": "percentunit", "min": 0, "max": 1, "custom": { "fillOpacity": 10 } } },
       "targets": [
         {
@@ -426,7 +426,7 @@
       "type": "timeseries",
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 44 },
-      "description": "Virtual-buffer swing over the last ~1s window at the window's own media rate — the buffering a receiver needs to absorb burstiness. Compare directly with provider probe DF graphs (they show milliseconds). No series until the stream's first window closes; freezes during silence; spikes to ~1s on very sparse streams are real, not a bug.",
+      "description": "Virtual-buffer swing over the last ~1s window at the window's own media rate, i.e. the buffering a receiver needs to absorb burstiness. Compare directly with provider probe DF graphs (they show milliseconds). No series until the stream's first window closes; freezes during silence; spikes to ~1s on very sparse streams are real, not a bug.",
       "fieldConfig": { "defaults": { "unit": "s", "custom": { "fillOpacity": 10 } } },
       "targets": [
         {
@@ -442,7 +442,7 @@
       "type": "timeseries",
       "datasource": { "type": "prometheus", "uid": "${datasource}" },
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 44 },
-      "description": "Lost TS packets per second from continuity-counter gap sizes (RFC 4445 MLR, ~1s windows) — the number provider MDI graphs call MLR. The 5m rate of the lost-packet estimate counter is the smoothed view of the same signal. Bursts >15 lost packets on one PID undercount (mod-16).",
+      "description": "Lost TS packets per second from continuity-counter gap sizes (RFC 4445 MLR, ~1s windows), the number provider MDI graphs call MLR. The 5m rate of the lost-packet estimate counter is the smoothed view of the same signal. Bursts >15 lost packets on one PID undercount (mod-16).",
       "fieldConfig": { "defaults": { "unit": "pps", "custom": { "fillOpacity": 10 } } },
       "targets": [
         {

@@ -1,4 +1,4 @@
-# Raspberry Pi 4B Setup — from blank SD card to working probe
+# Raspberry Pi 4B Setup: from blank SD card to working probe
 
 This guide takes a Raspberry Pi 4B from a blank SD card to a headless
 multiroom probe that serves Prometheus metrics on port `9886`. It covers the
@@ -8,8 +8,8 @@ a healthy channel reports `multiroom_stream_up 1` and you hand off to the
 [README](README.md) and [`mixin/`](mixin/README.md) for channel tuning,
 scraping, and alerting.
 
-The whole setup is **headless** — no monitor or keyboard on the Pi. You drive
-it over SSH from another machine.
+The whole setup is **headless**: no monitor or keyboard on the Pi. You drive it
+over SSH from another machine.
 
 ## What you need
 
@@ -21,21 +21,21 @@ it over SSH from another machine.
 - [Raspberry Pi Imager](https://www.raspberrypi.com/software/) installed on
   your workstation.
 
-> **64-bit only.** multiroom ships an `arm64` binary. You must use a 64-bit
-> Raspberry Pi OS image — a 32-bit image will not run the package.
+> **64-bit only.** multiroom ships an `arm64` binary, so you need a 64-bit
+> Raspberry Pi OS image. A 32-bit image will not run the package.
 
 ## 1. Flash the SD card
 
 Insert the card, launch Raspberry Pi Imager, and:
 
 1. **Choose Device:** Raspberry Pi 4.
-2. **Choose OS:** *Raspberry Pi OS (other)* → **Raspberry Pi OS Lite (64-bit)**
-   — the latest version. Lite means no desktop; 64-bit is mandatory.
+2. **Choose OS:** *Raspberry Pi OS (other)* → **Raspberry Pi OS Lite (64-bit)**,
+   latest version. Lite means no desktop, and 64-bit is mandatory.
 3. **Choose Storage:** your SD card.
 
 Before writing, open **OS customisation** (the gear icon, or `Ctrl+Shift+X`,
 then *Edit settings*) and set everything below. The values are sensible
-defaults — adjust the per-site ones (hostname, username, timezone, keyboard)
+defaults, so adjust the per-site ones (hostname, username, timezone, keyboard)
 to match your deployment.
 
 **General tab**
@@ -44,7 +44,7 @@ to match your deployment.
 |---|---|
 | Set hostname | `multiroom-01` (reachable as `multiroom-01.local`) |
 | Set username and password | username `netrunner`; set a strong password (this is your SSH login) |
-| Configure wireless LAN | **disabled** — wired Ethernet only, so Wi-Fi never competes with the multicast path |
+| Configure wireless LAN | **disabled** (wired Ethernet only, so Wi-Fi never competes with the multicast path) |
 | Wireless LAN country | n/a (Wi-Fi off); set it only if you must enable Wi-Fi |
 | Set locale settings → Time zone | `Europe/Warsaw` |
 | Set locale settings → Keyboard layout | `pl` |
@@ -54,7 +54,7 @@ to match your deployment.
 | Setting | Value |
 |---|---|
 | Enable SSH | **on** |
-| Use password authentication | **on** — log in with the username and password set above |
+| Use password authentication | **on** (log in with the username and password set above) |
 
 **Options tab**
 
@@ -101,17 +101,17 @@ ip -br link
 ip -br addr
 ```
 
-On a Pi 4 the onboard Ethernet is almost always `eth0`. Note the name — you'll
-use it in two places (the multiroom config and the sysctl tuning). If you added
-a USB Ethernet adapter, the name may differ (e.g. `enx<mac>`); use whatever the
-command shows.
+On a Pi 4 the onboard Ethernet is almost always `eth0`. Note the name down,
+since you need it twice: in the multiroom config and in the sysctl tuning. If
+you added a USB Ethernet adapter, the name may differ (e.g. `enx<mac>`); use
+whatever the command shows.
 
 ## 4. Set a static management IP
 
 A single interface carries both jobs: management traffic (SSH and the
 Prometheus scrape on `:9886`) and the multicast channel data. Unicast and
 multicast coexist on the same NIC, so one static private address is all you
-need — multicast joins (IGMP/SSM) ride this same `eth0` unicast IP.
+need. Multicast joins (IGMP/SSM) ride this same `eth0` unicast IP.
 
 This example uses address `100.64.214.10/24` and gateway `100.64.214.1`
 (`100.64.0.0/10` is shared/CGNAT space, fine for an isolated management
@@ -131,7 +131,7 @@ sudo nmcli con up "Wired connection 1"
 ```
 
 Adjust the connection name (from `nmcli con show`), addresses, and DNS to your
-network. Applying this drops your current SSH session — reconnect at the new
+network. Applying this drops your current SSH session, so reconnect at the new
 address:
 
 ```bash
@@ -163,7 +163,7 @@ The package installs:
 - kernel tuning at `/etc/sysctl.d/99-multiroom.conf`,
 - an example config at `/etc/multiroom/config.example.yaml`.
 
-The service is not started yet — configure it first.
+The service isn't started yet, so configure it first.
 
 ## 6. Configure channels
 
@@ -186,7 +186,7 @@ streams:
   - name: bbc_one_hd               # short id, used in metrics
     group: 239.100.0.1             # the channel's multicast address
     port: 5000
-    source_ip: 10.20.30.40         # the server sending it (SSM) — set this
+    source_ip: 10.20.30.40         # the server sending it (SSM), set this
     channel_label: "BBC One HD"
 ```
 
@@ -194,7 +194,7 @@ streams:
 > you request it from a specific server (Source-Specific Multicast). Omit it and
 > many provider networks ignore the request, so you see no data.
 
-multiroom reloads the config automatically when you save it — no restart
+multiroom reloads the config automatically when you save it, so no restart is
 needed. You can also force it with `systemctl reload multiroom`.
 
 ## 7. Network tuning (don't skip)
@@ -237,7 +237,7 @@ curl -s localhost:9886/metrics | grep multiroom_stream_up
 ```
 
 A healthy channel shows `multiroom_stream_up 1`. The probe also serves
-`/-/healthy` and `/-/ready` for health checks. That's a working probe.
+`/-/healthy` and `/-/ready` for health checks. You now have a working probe.
 
 ## 9. Bench test without a live feed (optional)
 
@@ -248,7 +248,7 @@ section for the `ffmpeg`/`tsduck` commands.
 
 ## 10. Next steps
 
-The probe is up — now wire it into your monitoring:
+The probe is up. Now wire it into your monitoring:
 
 - **Scrape it.** If Prometheus can reach the Pi, scrape
   `http://100.64.214.10:9886/metrics` directly. If the Pi sits behind customer
@@ -263,6 +263,6 @@ The probe is up — now wire it into your monitoring:
 | Symptom | Likely cause / fix |
 |---|---|
 | `multiroom_stream_up 0`, no data | Wrong `source_ip` (SSM not requested), wrong `interface`, or `rp_filter` not set to `2` on the right interface. |
-| `multiroom_kernel_rx_drops_total` climbing | `rmem_max` not applied — re-run `sudo sysctl --system` (or reboot). |
+| `multiroom_kernel_rx_drops_total` climbing | `rmem_max` not applied, so re-run `sudo sysctl --system` (or reboot). |
 | Service won't start | `journalctl -u multiroom -e` for the error (usually a config typo). |
 | `multiroom_stream_join_errors_total` climbing | The switch isn't doing IGMP, or the Pi isn't on the multicast VLAN. |

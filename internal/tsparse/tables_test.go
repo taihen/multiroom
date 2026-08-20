@@ -112,7 +112,7 @@ func pmtPacketESTyped(pmtPID uint16, entries ...[2]uint16) []byte {
 }
 
 // Sparse component PIDs (DVB subtitle/teletext, PES-private 0x06) are NOT tracked
-// for liveness — they idle legitimately and would false-fire a timeout. Only the
+// for liveness: they idle legitimately and would false-fire a timeout. Only the
 // video/audio PIDs count. Mirrors the real TVN HD PMT (5 PIDs, only video+audio
 // continuous) the live probe test surfaced.
 func TestComponentSparsePIDsExcluded(t *testing.T) {
@@ -238,8 +238,8 @@ func TestComponentLivenessTracked(t *testing.T) {
 	if got := st.Snapshot().ComponentsTracked; got != 2 {
 		t.Fatalf("ComponentsTracked = %d, want 2", got)
 	}
-	// Both seeded at `now`; refresh only the video PID — oldest stays at the audio
-	// PID's seed time, so a silent audio PID still reads stale.
+	// Both seeded at `now`; refresh only the video PID. Oldest then stays at the
+	// audio PID's seed time, so a silent audio PID still reads stale.
 	p.Feed(now.Add(time.Second), udpDatagram(tsPacket(0x0200, true, 1)))
 	if got := st.Snapshot().ComponentLastSeenUnixNano; got != now.UnixNano() {
 		t.Errorf("ComponentOldestLastSeen = %d, want %d (audio PID 0x0210 still at seed)", got, now.UnixNano())
@@ -311,7 +311,7 @@ func sectionToTSPackets(pid uint16, section []byte) [][]byte {
 }
 
 // A PMT whose section spans more than one TS packet (pay-TV with CA descriptors)
-// must be reassembled, validated and parsed — otherwise its freshness ages
+// must be reassembled, validated and parsed, otherwise its freshness ages
 // forever and its components never register. Reproduces the Polsat HD field bug
 // (228-byte PMT section, two packets).
 func TestPMTMultiPacketReassembled(t *testing.T) {
@@ -407,7 +407,7 @@ func TestCorruptPATRejected(t *testing.T) {
 
 // TestLineupChangePrunesStalePMT verifies the PMT-PID set is rebuilt from each
 // valid PAT: once a program is dropped from the PAT, its old PMT PID must stop
-// being tracked — otherwise its frozen last-seen time would drag the published
+// being tracked, otherwise its frozen last-seen time would drag the published
 // "oldest PMT" timestamp down and read stale forever.
 func TestLineupChangePrunesStalePMT(t *testing.T) {
 	st := &Stats{}

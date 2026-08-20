@@ -151,7 +151,7 @@ func TestFeedDiscontinuity(t *testing.T) {
 func TestFeedArrivalJitter(t *testing.T) {
 	st := &Stats{}
 	p := NewParser(st)
-	// Uneven spacing: 10ms, 50ms, 10ms — the variation must register.
+	// Uneven spacing: 10ms, 50ms, 10ms. The variation must register.
 	p.Feed(epoch, udpDatagram(tsPacket(256, true, 0)))
 	p.Feed(epoch.Add(10*time.Millisecond), udpDatagram(tsPacket(256, true, 1)))
 	p.Feed(epoch.Add(60*time.Millisecond), udpDatagram(tsPacket(256, true, 2)))

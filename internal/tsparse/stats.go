@@ -41,7 +41,7 @@ type Stats struct {
 	RTPReorder    atomic.Uint64
 	// LostTSPacketsEst estimates TS packets lost, from continuity-counter gap
 	// sizes ((cc - expected) mod 16 per gap event). ContinuityErrors counts gap
-	// EVENTS; this counts missing PACKETS — the quantity MDI MLR and provider
+	// EVENTS; this counts missing PACKETS, the quantity MDI MLR and provider
 	// loss graphs measure. A burst of more than 15 lost packets on one PID
 	// undercounts (mod-16 wrap).
 	LostTSPacketsEst atomic.Uint64
