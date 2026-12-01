@@ -12,7 +12,7 @@ jobs:
     name: test
     permissions:
       contents: read
-    uses: taihen/.github/.github/workflows/go-ci.yml@v1 # v1.1.0
+    uses: taihen/.github/.github/workflows/go-ci.yml@d208b8abb127c84723d456ae30825fe78088a830 # v1.1.0
     with:
       runs-on: ubuntu-latest
       working-directory: "."
