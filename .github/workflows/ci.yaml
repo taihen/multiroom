@@ -1,22 +1,50 @@
 name: ci
+
 on:
   push: { branches: [main] }
   pull_request:
+
 jobs:
+  # The shared unit runs test, cross-compile and golangci-lint. tidy/gofmt/vet
+  # and the standalone build stay off: this repo never ran them, and the arm64
+  # cross-compile is what proves the tree builds.
   test:
+    name: test
+    permissions:
+      contents: read
+    uses: taihen/.github/.github/workflows/go-ci.yml@v1 # v1.1.0
+    with:
+      runs-on: ubuntu-latest
+      working-directory: "."
+      go-version-file: go.mod
+      cache: true
+      cache-dependency-path: ""
+      test-args: "-race -coverprofile=coverage.out ./..."
+      mod-tidy: false
+      gofmt: false
+      vet: false
+      build: false
+      lint: true
+      lint-version: latest
+      cross-compile: "linux/arm64"
+
+  # Push-only: the loopback integration test and the mixin validation cost more
+  # than a pull request needs, so they run once the change is on main.
+  test-extras:
+    name: test-extras
+    needs: test
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with: { go-version-file: go.mod }
-      - name: Test
-        run: go test -race -coverprofile=coverage.out ./...
       # End-to-end capture path (real multicast socket on lo). Tagged out of the
       # default build above; this is the only coverage of dial/JoinGroup/recvmmsg.
       - name: Integration (loopback multicast)
         run: go test -race -tags=integration -run TestLoopback ./internal/stream/...
-      - name: Cross-compile arm64
-        run: GOOS=linux GOARCH=arm64 go build ./...
       # Validate the shipped Prometheus mixin against the exporter's metric
       # semantics so the rules cannot silently drift from the code. promtool is
       # fetched as a pinned release binary: `go install` fails because the
@@ -29,10 +57,3 @@ jobs:
             | tar xz --strip-components=1 -C /usr/local/bin "prometheus-${PROM_VERSION}.linux-amd64/promtool"
           promtool check rules mixin/multiroom.rules.yml
           promtool test rules mixin/multiroom.rules.test.yml
-      # v8 action targets golangci-lint v2 (v6 installs v1, which rejects the v2
-      # config). goinstall builds it from source with the Go toolchain above so
-      # its build language version matches the go.mod target.
-      - uses: golangci/golangci-lint-action@v8
-        with:
-          version: latest
-          install-mode: goinstall
