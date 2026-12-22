@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -29,7 +30,13 @@ var version = "dev"
 func main() {
 	cfgPath := flag.String("config", "/etc/multiroom/config.yaml", "path to config file")
 	logLevel := flag.String("log.level", "info", "log level: debug|info|warn|error")
+	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Println("multiroom " + version)
+		return
+	}
 
 	log := newLogger(*logLevel)
 

@@ -1,21 +1,17 @@
 name: release
-
 on:
   push:
     tags: ["v*"]
-
+permissions:
+  contents: write
 jobs:
-  release:
-    name: release
-    # This job holds contents:write + packages:write, so it is pinned by SHA.
-    permissions:
-      contents: write
-      packages: write
-    uses: taihen/.github/.github/workflows/go-release-goreleaser.yml@d208b8abb127c84723d456ae30825fe78088a830 # v1.1.0
-    with:
-      working-directory: "."
-      go-version-file: go.mod
-      goreleaser-args: release --clean
-      goreleaser-version: latest
-      # The release path has never logged in to a container registry.
-      docker-login: false
+  goreleaser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - uses: goreleaser/goreleaser-action@v6
+        with: { args: release --clean }
+        env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }

@@ -6,3 +6,4 @@ coverage.out
 
 # Local-only planning/design notes — never published
 /docs/
+.claude/settings.local.json

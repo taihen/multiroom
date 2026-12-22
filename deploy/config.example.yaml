@@ -1,6 +1,6 @@
 # multiroom example configuration
 listen: ":9886"
-interface: eth0          # NIC plugged into the customer multicast port
+interface: eth0          # NIC plugged into the IPTV multicast feed
 stale_timeout: 5s        # no datagram within this window => stream_up=0
 rejoin_after: 30s        # silence this long => tear down socket and re-issue the IGMP join
 # PAT/PMT staleness is no longer a config knob: the exporter publishes last-seen

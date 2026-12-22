@@ -43,11 +43,11 @@ to match your deployment.
 | Setting | Value |
 |---|---|
 | Set hostname | `multiroom-01` (reachable as `multiroom-01.local`) |
-| Set username and password | username `netrunner`; set a strong password (this is your SSH login) |
+| Set username and password | pick a username; set a strong password (this is your SSH login) |
 | Configure wireless LAN | **disabled** (wired Ethernet only, so Wi-Fi never competes with the multicast path) |
 | Wireless LAN country | n/a (Wi-Fi off); set it only if you must enable Wi-Fi |
-| Set locale settings → Time zone | `Europe/Warsaw` |
-| Set locale settings → Keyboard layout | `pl` |
+| Set locale settings → Time zone | your local time zone |
+| Set locale settings → Keyboard layout | your keyboard layout |
 
 **Services tab**
 
@@ -77,11 +77,11 @@ move the card into the Pi.
 
    ```bash
    ping multiroom-01.local
-   ssh netrunner@multiroom-01.local
+   ssh <username>@multiroom-01.local
    ```
 
    If `.local` resolution fails, find the Pi's lease on your router or scan the
-   subnet (`nmap -sn 100.64.214.0/24`), then SSH to the IP.
+   subnet (`nmap -sn <management-subnet>`), then SSH to the IP.
 3. Update the OS and reboot:
 
    ```bash
@@ -113,10 +113,11 @@ Prometheus scrape on `:9886`) and the multicast channel data. Unicast and
 multicast coexist on the same NIC, so one static private address is all you
 need. Multicast joins (IGMP/SSM) ride this same `eth0` unicast IP.
 
-This example uses address `100.64.214.10/24` and gateway `100.64.214.1`
-(`100.64.0.0/10` is shared/CGNAT space, fine for an isolated management
-network). Latest Raspberry Pi OS uses NetworkManager, so configure it with
-`nmcli`:
+This example uses address `192.168.10.10/24` and gateway `192.168.10.1` —
+replace them with addresses from your own management network (any private
+range works, including shared/CGNAT space such as `100.64.0.0/10` for an
+isolated LAN). Latest Raspberry Pi OS uses NetworkManager, so configure it
+with `nmcli`:
 
 ```bash
 # Confirm the connection name first
@@ -124,9 +125,9 @@ nmcli con show
 
 sudo nmcli con mod "Wired connection 1" \
   ipv4.method manual \
-  ipv4.addresses 100.64.214.10/24 \
-  ipv4.gateway 100.64.214.1 \
-  ipv4.dns "100.64.214.1"
+  ipv4.addresses 192.168.10.10/24 \
+  ipv4.gateway 192.168.10.1 \
+  ipv4.dns "192.168.10.1"
 sudo nmcli con up "Wired connection 1"
 ```
 
@@ -135,7 +136,7 @@ network. Applying this drops your current SSH session, so reconnect at the new
 address:
 
 ```bash
-ssh netrunner@100.64.214.10
+ssh <username>@192.168.10.10
 ```
 
 > **VLAN split.** If the IPTV multicast lives on a separate VLAN from your
@@ -251,8 +252,8 @@ section for the `ffmpeg`/`tsduck` commands.
 The probe is up. Now wire it into your monitoring:
 
 - **Scrape it.** If Prometheus can reach the Pi, scrape
-  `http://100.64.214.10:9886/metrics` directly. If the Pi sits behind customer
-  NAT, run a Prometheus Agent or Grafana Alloy next to it and push outbound
+  `http://192.168.10.10:9886/metrics` directly. If the Pi sits behind NAT,
+  run a Prometheus Agent or Grafana Alloy next to it and push outbound
   with `remote_write`. See
   [Scraping with Prometheus](README.md#scraping-with-prometheus).
 - **Alerts and dashboard.** Install the tested rules and Grafana dashboard from

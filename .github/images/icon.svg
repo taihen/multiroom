@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 80" width="80" height="80" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="80" y2="80" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#1E293B"/>
+    </linearGradient>
+    <linearGradient id="arc" x1="16" y1="54" x2="64" y2="26" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="60%" stop-color="#2DD4BF"/>
+      <stop offset="100%" stop-color="#34D399"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="76" height="76" rx="18" fill="url(#bg)" stroke="#334155" stroke-width="2"/>
+  <!-- Broadcast arcs: one sender, many receivers -->
+  <path d="M 27 52 A 16 16 0 0 1 53 52" stroke="#64748B" stroke-width="4" stroke-linecap="round"/>
+  <path d="M 20 45 A 26 26 0 0 1 60 45" stroke="url(#arc)" stroke-width="4" stroke-linecap="round"/>
+  <path d="M 13 38 A 36 36 0 0 1 67 38" stroke="#38BDF8" stroke-width="4" stroke-linecap="round" opacity="0.55"/>
+  <!-- Source dot -->
+  <circle cx="40" cy="58" r="4.5" fill="#38BDF8"/>
+  <circle cx="40" cy="58" r="2" fill="#0F172A"/>
+  <!-- Receiver ticks along the bottom -->
+  <rect x="18" y="66" width="12" height="3.5" rx="1.75" fill="#34D399"/>
+  <rect x="34" y="66" width="12" height="3.5" rx="1.75" fill="#38BDF8" opacity="0.85"/>
+  <rect x="50" y="66" width="12" height="3.5" rx="1.75" fill="#64748B"/>
+</svg>
