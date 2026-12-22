@@ -1,0 +1,43 @@
+name: ci
+on:
+  push: { branches: [main] }
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version-file: go.mod }
+      - name: Test
+        run: go test -race -coverprofile=coverage.out ./...
+      # End-to-end capture path (real multicast socket on lo). Tagged out of the
+      # default build above; this is the only coverage of dial/JoinGroup/recvmmsg.
+      - name: Integration (loopback multicast)
+        run: go test -race -tags=integration -run TestLoopback ./internal/stream/...
+      - name: Cross-compile arm64
+        run: GOOS=linux GOARCH=arm64 go build ./...
+      # Validate the shipped Prometheus mixin against the exporter's metric
+      # semantics so the rules cannot silently drift from the code. promtool is
+      # fetched as a pinned release binary: `go install` fails because the
+      # prometheus module's go.mod carries replace directives.
+      - name: Mixin rules (promtool)
+        env:
+          PROM_VERSION: "3.5.0"
+        run: |
+          curl -sSfL "https://github.com/prometheus/prometheus/releases/download/v${PROM_VERSION}/prometheus-${PROM_VERSION}.linux-amd64.tar.gz" \
+            | tar xz --strip-components=1 -C /usr/local/bin "prometheus-${PROM_VERSION}.linux-amd64/promtool"
+          promtool check rules mixin/multiroom.rules.yml
+          promtool test rules mixin/multiroom.rules.test.yml
+      # v8 action targets golangci-lint v2 (v6 installs v1, which rejects the v2
+      # config). goinstall builds it from source with the Go toolchain above so
+      # its build language version matches the go.mod target.
+      - uses: golangci/golangci-lint-action@v8
+        with:
+          version: latest
+          install-mode: goinstall
