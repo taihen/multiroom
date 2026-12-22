@@ -2,7 +2,7 @@
   <img src=".github/images/icon.svg" alt="multiroom icon" width="80" height="80">
   <h1 align="center">multiroom</h1>
   <p align="center">
-    Multicast IPTV stream probe: checks per channel whether the signal is really flowing — and healthy — and reports it to Prometheus.
+    Multicast IPTV stream probe: checks per channel whether the signal is really flowing - and healthy - and reports it to Prometheus.
   </p>
   <p align="center">
     <a href="https://github.com/taihen/multiroom/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/taihen/multiroom?label=release"></a>
@@ -19,12 +19,12 @@ You plug a Raspberry Pi 4 into the same network port a TV set-top box would use,
 
 It watches the stream at the packet level only. It does **not** decode the picture or sound, so it can't judge picture quality (blockiness, or a frozen frame that's still being transmitted). What it does catch are the things that take a channel off air: missing packets, signal dropouts, scrambling, encoder clock instability, and a video or audio track falling silent while the channel still nominally runs. It's also light enough to watch several channels at once on a Pi without overheating.
 
-**Get started:** [install the package](#installation), [configure your channels](#usage), or grab a [pre-built .deb](https://github.com/taihen/multiroom/releases). Starting from a blank SD card? Follow [PI-SETUP.md](PI-SETUP.md) first — the full headless Raspberry Pi 4B setup — then come back here. There's a [glossary](#glossary) at the bottom if terms like multicast, SSM, or TS packet are new to you.
+**Get started:** [install the package](#installation), [configure your channels](#usage), or grab a [pre-built .deb](https://github.com/taihen/multiroom/releases). Starting from a blank SD card? Follow [PI-SETUP.md](PI-SETUP.md) first - the full headless Raspberry Pi 4B setup - then come back here. There's a [glossary](#glossary) at the bottom if terms like multicast, SSM, or TS packet are new to you.
 
 ## Features
 
 - **Per-channel liveness and health:** whether each channel is live right now, whether the signal is clean (sync loss, continuity errors, scrambling), and whether a fault is upstream or on the local path (transport errors vs continuity errors / probe receive drops).
-- **Stream-structure tracking:** freshness of the PAT/PMT tables, plus per-component PID liveness — catches a video or audio track going silent (black/silent screen) while the channel nominally still runs.
+- **Stream-structure tracking:** freshness of the PAT/PMT tables, plus per-component PID liveness - catches a video or audio track going silent (black/silent screen) while the channel nominally still runs.
 - **Timing analysis:** PCR clock jitter and PCR repetition errors (ETSI TR 101 290 Priority 2), kernel-timestamp arrival jitter on all transports, and RTP loss/reorder/jitter (RFC 3550) where the stream carries RTP.
 - **MDI metrics:** Delay Factor and Media Loss Rate (RFC 4445) per ~1s window, so results line up with provider loss graphs.
 - **Standards-based checks:** the health checks follow [ETSI TR 101 290](https://www.etsi.org/standards) Priority-1 (and the key Priority-2 PCR timing checks), the broadcast industry's baseline for "is this transport stream healthy".
@@ -46,7 +46,7 @@ The package installs a locked-down systemd service that runs as its own unprivil
 
 ### Tarball (any Linux host)
 
-Each release also ships a `tar.gz` with the binary alone — unpack it anywhere and run it with `-config` pointing at your YAML (see [Usage](#usage)). Multicast capture needs a Linux host on the IPTV network.
+Each release also ships a `tar.gz` with the binary alone - unpack it anywhere and run it with `-config` pointing at your YAML (see [Usage](#usage)). Multicast capture needs a Linux host on the IPTV network.
 
 ### Build from source
 
@@ -65,7 +65,7 @@ GOOS=linux GOARCH=arm64 go build -o multiroom ./cmd/multiroom
 sudo cp /etc/multiroom/config.example.yaml /etc/multiroom/config.yaml
 sudoedit /etc/multiroom/config.yaml
 
-# 2. One-time network tuning (see "Network setup" below — it matters)
+# 2. One-time network tuning (see "Network setup" below - it matters)
 sudoedit /etc/sysctl.d/99-multiroom.conf
 sudo sysctl --system
 
@@ -131,7 +131,7 @@ On a clean local stream you should see `multiroom_stream_up 1`, `multiroom_ts_pa
 | --- | --- | --- |
 | `-config` | `/etc/multiroom/config.yaml` | Path to the YAML config file. |
 | `-log.level` | `info` | Log level: `debug`, `info`, `warn`, or `error` (JSON logs to stdout). |
-| `-version` | — | Print the build version and exit. |
+| `-version` | - | Print the build version and exit. |
 
 </details>
 
@@ -276,7 +276,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the full workflow.
 - **Component / elementary stream**: one track inside a channel (the video, an audio language, subtitles), each on its own PID. A component going silent while the tables stay fresh is the packet-level signature of a black or silent screen.
 
 > [!NOTE]
-> **Responsible use:** run multiroom only on networks you own or are authorised to probe. It joins multicast groups and otherwise stays passive — it never decodes, records, or redistributes the streams it measures.
+> **Responsible use:** run multiroom only on networks you own or are authorised to probe. It joins multicast groups and otherwise stays passive - it never decodes, records, or redistributes the streams it measures.
 
 ## License
 

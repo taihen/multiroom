@@ -14,7 +14,7 @@ released as tagged versions and noted in `CHANGELOG.md`.
 
 - multiroom runs unprivileged as its own `multiroom` system user under a
   hardened systemd unit. It intentionally has no authentication on
-  `/metrics`, `/-/healthy`, and `/-/ready` — like other Prometheus exporters,
+  `/metrics`, `/-/healthy`, and `/-/ready` - like other Prometheus exporters,
   it is meant to be reachable only from your monitoring network, not the
   public internet.
 - Packet parsing (`internal/tsparse`) is the main attack surface: it parses

@@ -113,7 +113,7 @@ Prometheus scrape on `:9886`) and the multicast channel data. Unicast and
 multicast coexist on the same NIC, so one static private address is all you
 need. Multicast joins (IGMP/SSM) ride this same `eth0` unicast IP.
 
-This example uses address `192.168.10.10/24` and gateway `192.168.10.1` —
+This example uses address `192.168.10.10/24` and gateway `192.168.10.1` -
 replace them with addresses from your own management network (any private
 range works, including shared/CGNAT space such as `100.64.0.0/10` for an
 isolated LAN). Latest Raspberry Pi OS uses NetworkManager, so configure it

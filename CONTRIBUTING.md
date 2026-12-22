@@ -8,7 +8,7 @@ Open a GitHub issue using the bug or feature template. Include:
 
 - multiroom version (`multiroom -version`) and platform (for example,
   Raspberry Pi 4, 64-bit Raspberry Pi OS)
-- the relevant part of your configuration — with real multicast groups,
+- the relevant part of your configuration - with real multicast groups,
   source IPs, hostnames, and other site details replaced by placeholders
 - what you expected, what happened, and any matching
   `journalctl -u multiroom` output (redacted the same way)
