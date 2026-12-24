@@ -11,8 +11,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with: { go-version-file: go.mod }
       - name: Test
         run: go test -race -coverprofile=coverage.out ./...
@@ -37,7 +37,7 @@ jobs:
       # v8 action targets golangci-lint v2 (v6 installs v1, which rejects the v2
       # config). goinstall builds it from source with the Go toolchain above so
       # its build language version matches the go.mod target.
-      - uses: golangci/golangci-lint-action@v8
+      - uses: golangci/golangci-lint-action@v9
         with:
           version: latest
           install-mode: goinstall
